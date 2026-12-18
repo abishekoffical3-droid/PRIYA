@@ -77,6 +77,7 @@ class GoogleSignInHelper(
 
         // Attempt 1: Explicit "Sign in with Google" button option
         var lastError: Exception? = null
+        val attempt1Start = System.currentTimeMillis()
         try {
             val signInOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
             val request = GetCredentialRequest.Builder()
@@ -94,14 +95,20 @@ class GoogleSignInHelper(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
-            Log.i(tag, "User cancelled Google Sign-In.")
-            return@withContext Result.failure(Exception("Google Sign-In was cancelled by user."))
+            val elapsed = System.currentTimeMillis() - attempt1Start
+            if (elapsed >= 1800L) {
+                Log.i(tag, "User cancelled Google Sign-In after ${elapsed}ms.")
+                return@withContext Result.failure(Exception("Google Sign-In was cancelled by user."))
+            }
+            lastError = Exception("CREDENTIAL_MANAGER_AUTO_CANCELED: ${e.message ?: "Play Services cancelled instantly"}")
+            Log.w(tag, "GetSignInWithGoogleOption cancelled quickly (${elapsed}ms); trying GetGoogleIdOption...")
         } catch (e: Exception) {
             lastError = e
             Log.w(tag, "GetSignInWithGoogleOption failed (${e.javaClass.simpleName}: ${e.message}); trying GetGoogleIdOption...")
         }
 
         // Attempt 2: One-Tap / Google ID option fallback
+        val attempt2Start = System.currentTimeMillis()
         try {
             val googleIdOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(false)
@@ -124,8 +131,15 @@ class GoogleSignInHelper(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
-            Log.i(tag, "User cancelled Google One-Tap Sign-In.")
-            return@withContext Result.failure(Exception("Google Sign-In was cancelled by user."))
+            val elapsed = System.currentTimeMillis() - attempt2Start
+            if (elapsed >= 1800L) {
+                Log.i(tag, "User cancelled Google One-Tap Sign-In after ${elapsed}ms.")
+                return@withContext Result.failure(Exception("Google Sign-In was cancelled by user."))
+            }
+            Log.w(tag, "GetGoogleIdOption cancelled quickly (${elapsed}ms); allowing OAuth fallback.")
+            return@withContext Result.failure(
+                lastError ?: Exception("CREDENTIAL_MANAGER_AUTO_CANCELED: ${e.message ?: "Play Services cancelled"}")
+            )
         } catch (e: NoCredentialException) {
             Log.w(tag, "NoCredentialException in CredentialManager: ${e.message}")
             return@withContext Result.failure(lastError ?: e)

@@ -2155,7 +2155,7 @@ class PriyaViewModel(
                 }
 
                 val rawErr = idTokenResult.exceptionOrNull()?.message ?: "Google account not selected."
-                if (rawErr.contains("cancelled", ignoreCase = true)) {
+                if (rawErr.contains("was cancelled by user", ignoreCase = true)) {
                     _isAuthLoading.value = false
                     showNotification("Google Sign-In cancelled")
                     return@launch
@@ -2171,7 +2171,7 @@ class PriyaViewModel(
                         onFirebaseSignInSuccess(oauthResult.getOrThrow())
                     } else {
                         val oauthErr = oauthResult.exceptionOrNull()?.localizedMessage ?: rawErr
-                        if (oauthErr.contains("cancel", ignoreCase = true) || oauthErr.contains("closed", ignoreCase = true)) {
+                        if (oauthErr.contains("canceled by the user", ignoreCase = true) || oauthErr.contains("closed", ignoreCase = true)) {
                             showNotification("Google Sign-In cancelled")
                         } else {
                             _googleAuthError.value = "Google Sign-In failed: $oauthErr"
@@ -2180,6 +2180,38 @@ class PriyaViewModel(
                 } else {
                     _isAuthLoading.value = false
                     _googleAuthError.value = rawErr
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _isAuthLoading.value = false
+                throw e
+            } catch (e: Exception) {
+                _isAuthLoading.value = false
+                _googleAuthError.value = "Error: ${e.localizedMessage ?: e.message}"
+            }
+        }
+    }
+
+    fun signInWithGoogleBrowserFallback(activityContext: android.content.Context) {
+        viewModelScope.launch {
+            val activity = googleSignInHelper.findActivity(activityContext)
+            if (activity == null) {
+                _googleAuthError.value = "Could not find Activity window for Google Sign-In."
+                return@launch
+            }
+            _isAuthLoading.value = true
+            _googleAuthError.value = null
+            try {
+                val oauthResult = authManager.signInWithGoogleOAuthWeb(activity)
+                _isAuthLoading.value = false
+                if (oauthResult.isSuccess) {
+                    onFirebaseSignInSuccess(oauthResult.getOrThrow())
+                } else {
+                    val oauthErr = oauthResult.exceptionOrNull()?.localizedMessage ?: "Browser Google Sign-In failed"
+                    if (oauthErr.contains("canceled by the user", ignoreCase = true) || oauthErr.contains("closed", ignoreCase = true)) {
+                        showNotification("Google Sign-In cancelled")
+                    } else {
+                        _googleAuthError.value = "Google Sign-In failed: $oauthErr"
+                    }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 _isAuthLoading.value = false
@@ -2200,7 +2232,7 @@ class PriyaViewModel(
                 authManager.signInWithGoogleIdToken(idTokenResult.getOrThrow())
             } else {
                 val rawErr = idTokenResult.exceptionOrNull()?.message ?: "Google account not selected."
-                if (rawErr.contains("cancelled", ignoreCase = true)) {
+                if (rawErr.contains("was cancelled by user", ignoreCase = true)) {
                     Result.failure(Exception(rawErr))
                 } else {
                     val activity = googleSignInHelper.findActivity(activityContext)

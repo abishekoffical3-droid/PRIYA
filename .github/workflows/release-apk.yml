@@ -1,4 +1,4 @@
-name: PRIYA v1.0.1 Android Release
+name: PRIYA v1.0.2 Android Release
 
 on:
   push:
@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v1.0.1)'
+        description: 'Release tag (e.g. v1.0.2)'
         required: false
-        default: 'v1.0.1'
+        default: 'v1.0.2'
 
 permissions:
   contents: write
@@ -55,7 +55,7 @@ jobs:
             base64 -d debug.keystore.base64 > debug.keystore
           fi
 
-      - name: Configure release signing keystore
+      - name: Configure release signing keystore (uses registered Firebase SHA-1 when secrets are unset)
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -69,20 +69,19 @@ jobs:
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "Using repository release signing secrets."
           else
-            FALLBACK_PASS="priya-release-100"
-            keytool -genkeypair -noprompt \
+            # Reuse a temporary copy of the project's Firebase-registered keystore (alias -> upload)
+            # so Google Sign-In SHA-1 matches app/google-services.json cleanly without custom secrets.
+            cp debug.keystore "$KEYSTORE_FILE"
+            keytool -changealias \
+              -alias androiddebugkey \
+              -destalias upload \
               -keystore "$KEYSTORE_FILE" \
-              -alias upload \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass "$FALLBACK_PASS" \
-              -keypass "$FALLBACK_PASS" \
-              -dname "CN=PRIYA, OU=AB-DEV-STUDIO, O=PRIYA, L=Kathmandu, S=Bagmati, C=NP"
+              -storepass android \
+              -keypass android
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
-            echo "No release secrets configured; generated ephemeral CI signing key for release APK."
+            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "Configured release signing with Firebase-registered SHA-1 certificate."
           fi
 
       - name: Grant execute permission for gradlew
@@ -112,7 +111,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.release_tag }}" ]; then
             TAG="${{ github.event.inputs.release_tag }}"
           else
-            TAG="v1.0.1"
+            TAG="v1.0.2"
           fi
 
           mkdir -p dist

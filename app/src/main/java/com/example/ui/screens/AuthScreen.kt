@@ -354,6 +354,22 @@ fun AuthScreen(viewModel: PriyaViewModel) {
                     }
                 )
 
+                TextButton(
+                    onClick = {
+                        viewModel.clearGoogleAuthError()
+                        viewModel.signInWithGoogleBrowserFallback(context)
+                    },
+                    enabled = !isAuthLoading,
+                    modifier = Modifier.testTag("google_browser_fallback_button")
+                ) {
+                    Text(
+                        text = "Trouble signing in? Use Browser Google Sign-In",
+                        color = NeonCyan.copy(alpha = 0.9f),
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+
                 // Sub-caption reassuring the user
                 Text(
                     text = "🔒 Official Firebase Authentication • No passwords needed",
