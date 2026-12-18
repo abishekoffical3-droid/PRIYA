@@ -30,9 +30,14 @@ class BackgroundAssistantManager(
     val isFloatingActive: StateFlow<Boolean> = _isFloatingActive
 
     init {
-        // Auto-start background service if user enabled or first launch (default enabled)
+        // Keep initialization side-effect free in Application.onCreate();
+        // MainActivity starts the foreground service safely once UI is active.
+        _isServiceActive.value = PriyaBackgroundService.isRunning
+    }
+
+    fun startIfEnabledFromForeground() {
         val shouldStart = secureStorage.getBoolean(KEY_BG_ENABLED, true)
-        if (shouldStart) {
+        if (shouldStart && !PriyaBackgroundService.isRunning) {
             startService()
         }
     }
@@ -118,19 +123,24 @@ class BackgroundAssistantManager(
 
     fun toggleFloatingBubble(enable: Boolean) {
         secureStorage.saveBoolean(KEY_FLOATING_BUBBLE, enable)
-        if (enable) {
-            if (hasOverlayPermission()) {
+        try {
+            if (enable) {
+                if (hasOverlayPermission()) {
+                    val intent = Intent(context, FloatingAssistantService::class.java).apply {
+                        action = FloatingAssistantService.ACTION_START_FLOATING
+                    }
+                    context.startService(intent)
+                    _isFloatingActive.value = true
+                }
+            } else {
                 val intent = Intent(context, FloatingAssistantService::class.java).apply {
-                    action = FloatingAssistantService.ACTION_START_FLOATING
+                    action = FloatingAssistantService.ACTION_STOP_FLOATING
                 }
                 context.startService(intent)
-                _isFloatingActive.value = true
+                _isFloatingActive.value = false
             }
-        } else {
-            val intent = Intent(context, FloatingAssistantService::class.java).apply {
-                action = FloatingAssistantService.ACTION_STOP_FLOATING
-            }
-            context.startService(intent)
+        } catch (e: Exception) {
+            e.printStackTrace()
             _isFloatingActive.value = false
         }
     }

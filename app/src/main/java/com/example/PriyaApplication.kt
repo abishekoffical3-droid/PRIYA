@@ -73,7 +73,9 @@ class PriyaApplication : Application() {
         super.onCreate()
         instance = this
 
-        com.example.config.DeveloperIdentityConfig.ensurePersisted(this)
+        try {
+            com.example.config.DeveloperIdentityConfig.ensurePersisted(this)
+        } catch (_: Exception) {}
         database = PriyaDatabase.getDatabase(this)
         repository = PriyaRepository(database.priyaDao(), this)
         secureStorage = SecureStorageManager(this)
@@ -85,12 +87,16 @@ class PriyaApplication : Application() {
         backgroundManager = BackgroundAssistantManager(this, secureStorage)
         diagnosticsManager = DiagnosticsManager(this)
         dailyNotificationManager = com.example.notifications.DailyNotificationManager(this, secureStorage)
-        dailyNotificationManager.scheduleAllDailyNotifications()
+        try {
+            dailyNotificationManager.scheduleAllDailyNotifications()
+        } catch (_: Exception) {}
         jarvisProtocolManager = com.example.jarvis.JarvisProtocolManager(this, actionManager, secureStorage)
         jarvisMessagingManager = com.example.jarvis.JarvisMessagingManager(this, actionManager.contactCallManager)
         jarvisEmergencyManager = com.example.jarvis.JarvisEmergencyManager(this, com.example.jarvis.JarvisAudioEffects, jarvisProtocolManager)
         jarvisBatteryAnnouncer = com.example.jarvis.JarvisBatteryAnnouncer(this, voiceManager, com.example.jarvis.JarvisAudioEffects)
-        jarvisBatteryAnnouncer.startListening()
+        try {
+            jarvisBatteryAnnouncer.startListening()
+        } catch (_: Exception) {}
         jarvisAlarmTimerManager = com.example.jarvis.JarvisAlarmTimerManager(this, com.example.jarvis.JarvisAudioEffects)
         jarvisHandsFreeSensorEngine = com.example.jarvis.JarvisHandsFreeSensorEngine(this)
         jarvisCallAnnouncerManager = com.example.jarvis.JarvisCallAnnouncerManager(this)

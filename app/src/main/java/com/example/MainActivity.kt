@@ -80,6 +80,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        (application as? PriyaApplication)?.backgroundManager?.startIfEnabledFromForeground()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // When user leaves Priya to go to Home or another app, keep the green quantum reactor spinning outside!

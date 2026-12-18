@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import com.example.PriyaApplication
 
 class BootReceiver : BroadcastReceiver() {
@@ -16,7 +17,11 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 val app = context.applicationContext as? PriyaApplication
                 val isBgEnabled = app?.secureStorage?.getBoolean("priya_bg_service_enabled", true) ?: true
-                if (isBgEnabled) {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val canStartFgsOnBoot = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    (pm?.isIgnoringBatteryOptimizations(context.packageName) == true)
+
+                if (isBgEnabled && canStartFgsOnBoot) {
                     val serviceIntent = Intent(context, PriyaBackgroundService::class.java).apply {
                         this.action = PriyaBackgroundService.ACTION_START
                     }

@@ -106,13 +106,22 @@ class JarvisBatteryAnnouncer(
 
     fun startListening() {
         if (isReceiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_POWER_CONNECTED)
-            addAction(Intent.ACTION_POWER_DISCONNECTED)
-            addAction(Intent.ACTION_BATTERY_CHANGED)
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+            }
+            androidx.core.content.ContextCompat.registerReceiver(
+                context,
+                batteryReceiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+            )
+            isReceiverRegistered = true
+        } catch (_: Exception) {
+            isReceiverRegistered = false
         }
-        context.registerReceiver(batteryReceiver, filter)
-        isReceiverRegistered = true
     }
 
     fun stopListening() {

@@ -229,7 +229,7 @@ abstract class PriyaDatabase : RoomDatabase() {
                     "priya_ai_database"
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigrationOnDowngrade()
+                    .fallbackToDestructiveMigration(true)
                     .build()
                 INSTANCE = instance
                 instance

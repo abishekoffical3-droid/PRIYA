@@ -60,8 +60,13 @@ class PriyaBackgroundService : Service() {
 
         when (action) {
             ACTION_STOP -> {
+                if (!isRunning) {
+                    startStandbyForeground()
+                }
                 isMicForegroundActive = false
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                try {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } catch (_: Exception) {}
                 stopSelf()
                 isRunning = false
                 return START_NOT_STICKY
@@ -76,14 +81,17 @@ class PriyaBackgroundService : Service() {
             }
 
             ACTION_TRIGGER_VOICE -> {
+                if (!isRunning) startStandbyForeground()
                 triggerVoicePrompt()
             }
 
             ACTION_READ_SCREEN -> {
+                if (!isRunning) startStandbyForeground()
                 performBackgroundScreenRead()
             }
 
             ACTION_GO_HOME -> {
+                if (!isRunning) startStandbyForeground()
                 PriyaAccessibilityService.performHome()
                 showToast("Priya: Returning Home")
             }

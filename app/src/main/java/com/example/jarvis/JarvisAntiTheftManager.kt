@@ -69,9 +69,18 @@ class JarvisAntiTheftManager(
 
     private fun registerPowerReceiver() {
         if (isReceiverRegistered) return
-        val filter = IntentFilter(Intent.ACTION_POWER_DISCONNECTED)
-        context.registerReceiver(powerReceiver, filter)
-        isReceiverRegistered = true
+        try {
+            val filter = IntentFilter(Intent.ACTION_POWER_DISCONNECTED)
+            androidx.core.content.ContextCompat.registerReceiver(
+                context,
+                powerReceiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+            )
+            isReceiverRegistered = true
+        } catch (_: Exception) {
+            isReceiverRegistered = false
+        }
     }
 
     /**
