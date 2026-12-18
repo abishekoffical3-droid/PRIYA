@@ -51,37 +51,85 @@ jobs:
 
       - name: Ensure debug keystore exists
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ ! -s debug.keystore ] && [ -s debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -s debug.keystore ]; then
+            echo "debug.keystore not found in repository; generating fallback debug keystore..."
+            keytool -genkeypair -noprompt \
+              -keystore debug.keystore \
+              -storetype PKCS12 \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Configure release signing keystore (uses registered Firebase SHA-1 when secrets are unset)
+      - name: Configure release signing keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set +e
           KEYSTORE_FILE="${{ runner.temp }}/priya-upload-key.jks"
+          mkdir -p "$(dirname "$KEYSTORE_FILE")"
+          rm -f "$KEYSTORE_FILE"
+          CONFIGURED=0
+
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
-            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "Using repository release signing secrets."
-          else
-            # Reuse a temporary copy of the project's Firebase-registered keystore (alias -> upload)
-            # so Google Sign-In SHA-1 matches app/google-services.json cleanly without custom secrets.
-            cp debug.keystore "$KEYSTORE_FILE"
-            keytool -changealias \
-              -alias androiddebugkey \
-              -destalias upload \
+            if printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE" 2>/dev/null && \
+               keytool -list -keystore "$KEYSTORE_FILE" -storepass "$SECRET_STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+              echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+              echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+              echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+              echo "Using repository release signing secrets."
+              CONFIGURED=1
+            else
+              echo "Warning: Provided release signing secrets could not be decoded or verified; falling back."
+              rm -f "$KEYSTORE_FILE"
+            fi
+          fi
+
+          if [ "$CONFIGURED" -eq 0 ] && [ -s debug.keystore ]; then
+            if cp debug.keystore "$KEYSTORE_FILE" && \
+               keytool -changealias -noprompt \
+                 -alias androiddebugkey \
+                 -destalias upload \
+                 -keystore "$KEYSTORE_FILE" \
+                 -storepass android \
+                 -keypass android && \
+               keytool -list -keystore "$KEYSTORE_FILE" -storepass android -alias upload >/dev/null 2>&1; then
+              echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+              echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+              echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+              echo "Configured release signing with Firebase-registered SHA-1 certificate."
+              CONFIGURED=1
+            else
+              echo "Warning: Could not adapt debug.keystore for release signing; generating fallback upload keystore."
+              rm -f "$KEYSTORE_FILE"
+            fi
+          fi
+
+          if [ "$CONFIGURED" -eq 0 ]; then
+            set -e
+            keytool -genkeypair -noprompt \
               -keystore "$KEYSTORE_FILE" \
+              -storetype PKCS12 \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
               -storepass android \
-              -keypass android
+              -keypass android \
+              -dname "CN=PRIYA,O=AbhishekBhusal,C=NP"
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
-            echo "Configured release signing with Firebase-registered SHA-1 certificate."
+            echo "Configured fallback CI upload keystore."
           fi
 
       - name: Grant execute permission for gradlew
