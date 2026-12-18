@@ -224,9 +224,18 @@ class AuthenticationManager(
         )
     }
 
+    private fun finalizeFirebaseUser(fbUser: FirebaseUser): PriyaUser {
+        val user = mapFirebaseUser(fbUser)
+        persistUserLocally(user)
+        _currentUser.value = user
+        // Run Firestore profile restore/sync asynchronously so login UI never stalls on slow networks.
+        authScope.launch { restoreAndSyncProfile(user) }
+        Log.d(tag, "Successfully authenticated with Firebase: ${user.callingName} (${user.email})")
+        return user
+    }
+
     /**
      * Signs into Firebase Authentication using Google ID Token from Credential Manager.
-     * This is the real, verified authentication path.
      */
     suspend fun signInWithGoogleIdToken(idToken: String): Result<PriyaUser> = withContext(Dispatchers.IO) {
         try {
@@ -245,15 +254,64 @@ class AuthenticationManager(
                         cont.resumeWithException(ex)
                     }
             }
-
-            val user = mapFirebaseUser(fbUser)
-            persistUserLocally(user)
-            _currentUser.value = user
-            restoreAndSyncProfile(user)
-            Log.d(tag, "Successfully authenticated with Firebase: ${user.callingName} (${user.email})")
-            Result.success(_currentUser.value ?: user)
+            Result.success(finalizeFirebaseUser(fbUser))
         } catch (e: Exception) {
             Log.e(tag, "Firebase Google sign-in failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * SHA-1-independent Firebase Web OAuth Google Sign-In via Chrome Custom Tabs.
+     * Ensures Release APKs built in CI work cleanly even if Credential Manager rejects an upload keystore SHA-1.
+     */
+    suspend fun signInWithGoogleOAuthWeb(activity: android.app.Activity): Result<PriyaUser> = withContext(Dispatchers.Main) {
+        try {
+            val pendingTask = firebaseAuth.pendingAuthResult
+            val authTask = if (pendingTask != null) {
+                pendingTask
+            } else {
+                val provider = com.google.firebase.auth.OAuthProvider.newBuilder("google.com")
+                    .addCustomParameter("prompt", "select_account")
+                    .build()
+                firebaseAuth.startActivityForSignInWithProvider(activity, provider)
+            }
+
+            val fbUser = suspendCancellableCoroutine<FirebaseUser> { cont ->
+                authTask
+                    .addOnSuccessListener { authResult ->
+                        val user = authResult.user ?: firebaseAuth.currentUser
+                        if (user != null) {
+                            cont.resume(user)
+                        } else {
+                            cont.resumeWithException(Exception("Google OAuth sign-in returned no user."))
+                        }
+                    }
+                    .addOnFailureListener { ex ->
+                        cont.resumeWithException(ex)
+                    }
+            }
+            Result.success(finalizeFirebaseUser(fbUser))
+        } catch (e: Exception) {
+            Log.e(tag, "Firebase Google Web OAuth sign-in failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Checks if a browser OAuth sign-in completed while the Activity was backgrounded/recreated.
+     */
+    suspend fun checkPendingOAuthSignIn(): Result<PriyaUser?> = withContext(Dispatchers.Main) {
+        try {
+            val pendingTask = firebaseAuth.pendingAuthResult ?: return@withContext Result.success(null)
+            val fbUser = suspendCancellableCoroutine<FirebaseUser?> { cont ->
+                pendingTask
+                    .addOnSuccessListener { res -> cont.resume(res.user ?: firebaseAuth.currentUser) }
+                    .addOnFailureListener { ex -> cont.resumeWithException(ex) }
+            }
+            Result.success(fbUser?.let { finalizeFirebaseUser(it) })
+        } catch (e: Exception) {
+            Log.w(tag, "Pending OAuth sign-in check failed: ${e.message}")
             Result.failure(e)
         }
     }

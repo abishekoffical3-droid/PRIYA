@@ -2109,44 +2109,77 @@ class PriyaViewModel(
         }
     }
 
+    private suspend fun onFirebaseSignInSuccess(user: com.example.data.security.PriyaUser) {
+        refreshDeveloperVipState()
+        showNotification("Firebase Authenticated: ${user.callingSalutation}")
+        voiceManager.speak(com.example.data.security.UserNameHelper.getHindiGreeting(user.callingName, user.title))
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.syncCloudConversations(user.id)
+        }
+        _isLoginCelebrationActive.value = true
+        delay(1600)
+        _isLoginCelebrationActive.value = false
+        _currentScreen.value = PriyaScreen.HOME
+    }
+
+    fun checkPendingGoogleSignIn() {
+        if (currentUser.value != null) return
+        viewModelScope.launch {
+            val res = authManager.checkPendingOAuthSignIn()
+            val user = res.getOrNull()
+            if (user != null) {
+                _isAuthLoading.value = false
+                _googleAuthError.value = null
+                onFirebaseSignInSuccess(user)
+            }
+        }
+    }
+
     fun signInWithGoogle(activityContext: android.content.Context) {
         viewModelScope.launch {
             _isAuthLoading.value = true
             _googleAuthError.value = null
             try {
                 val idTokenResult = googleSignInHelper.getGoogleIdToken(activityContext)
-                if (idTokenResult.isFailure) {
-                    val rawErr = idTokenResult.exceptionOrNull()?.message ?: "Google account not selected."
-                    _isAuthLoading.value = false
-                    if (!rawErr.contains("cancelled", ignoreCase = true)) {
-                        _googleAuthError.value = if (rawErr.contains("10") || rawErr.contains("signature", ignoreCase = true) || rawErr.contains("developer", ignoreCase = true)) {
-                            "Google Sign-In mismatch (SHA-1/Web Client ID). Verify APK signing matches Firebase project."
-                        } else {
-                            rawErr
-                        }
-                    } else {
-                        showNotification("Google Sign-In cancelled")
-                    }
-                } else {
+                if (idTokenResult.isSuccess) {
                     val token = idTokenResult.getOrThrow()
                     val firebaseResult = authManager.signInWithGoogleIdToken(token)
                     _isAuthLoading.value = false
                     if (firebaseResult.isSuccess) {
-                        val user = firebaseResult.getOrThrow()
-                        refreshDeveloperVipState()
-                        showNotification("Firebase Authenticated: ${user.callingSalutation}")
-                        voiceManager.speak(com.example.data.security.UserNameHelper.getHindiGreeting(user.callingName, user.title))
-                        viewModelScope.launch(Dispatchers.IO) {
-                            repository.syncCloudConversations(user.id)
-                        }
-                        _isLoginCelebrationActive.value = true
-                        delay(1600)
-                        _isLoginCelebrationActive.value = false
-                        _currentScreen.value = PriyaScreen.HOME
+                        onFirebaseSignInSuccess(firebaseResult.getOrThrow())
                     } else {
                         val fbErr = firebaseResult.exceptionOrNull()?.localizedMessage ?: "Firebase authentication error"
                         _googleAuthError.value = "Firebase Sign-In failed: $fbErr"
                     }
+                    return@launch
+                }
+
+                val rawErr = idTokenResult.exceptionOrNull()?.message ?: "Google account not selected."
+                if (rawErr.contains("cancelled", ignoreCase = true)) {
+                    _isAuthLoading.value = false
+                    showNotification("Google Sign-In cancelled")
+                    return@launch
+                }
+
+                // Automatic fallback: Firebase Web OAuth Google Sign-In (works even when APK signing SHA-1 differs)
+                val activity = googleSignInHelper.findActivity(activityContext)
+                if (activity != null) {
+                    showNotification("Opening secure Google Sign-In...")
+                    val oauthResult = authManager.signInWithGoogleOAuthWeb(activity)
+                    _isAuthLoading.value = false
+                    if (oauthResult.isSuccess) {
+                        onFirebaseSignInSuccess(oauthResult.getOrThrow())
+                    } else {
+                        val oauthErr = oauthResult.exceptionOrNull()?.localizedMessage ?: rawErr
+                        if (oauthErr.contains("cancel", ignoreCase = true) || oauthErr.contains("closed", ignoreCase = true)) {
+                            showNotification("Google Sign-In cancelled")
+                        } else {
+                            _googleAuthError.value = "Google Sign-In failed: $oauthErr"
+                        }
+                    }
+                } else {
+                    _isAuthLoading.value = false
+                    _googleAuthError.value = rawErr
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 _isAuthLoading.value = false
@@ -2163,30 +2196,37 @@ class PriyaViewModel(
         _googleAuthError.value = null
         return try {
             val idTokenResult = googleSignInHelper.getGoogleIdToken(activityContext)
-            if (idTokenResult.isFailure) {
-                val err = idTokenResult.exceptionOrNull()?.message ?: "Google account not selected."
-                _isAuthLoading.value = false
+            val firebaseResult = if (idTokenResult.isSuccess) {
+                authManager.signInWithGoogleIdToken(idTokenResult.getOrThrow())
+            } else {
+                val rawErr = idTokenResult.exceptionOrNull()?.message ?: "Google account not selected."
+                if (rawErr.contains("cancelled", ignoreCase = true)) {
+                    Result.failure(Exception(rawErr))
+                } else {
+                    val activity = googleSignInHelper.findActivity(activityContext)
+                    if (activity != null) {
+                        authManager.signInWithGoogleOAuthWeb(activity)
+                    } else {
+                        Result.failure(Exception(rawErr))
+                    }
+                }
+            }
+
+            _isAuthLoading.value = false
+            if (firebaseResult.isSuccess) {
+                val user = firebaseResult.getOrThrow()
+                refreshDeveloperVipState()
+                showNotification("Firebase Authenticated: ${user.callingSalutation}")
+                voiceManager.speak(com.example.data.security.UserNameHelper.getHindiGreeting(user.callingName, user.title))
+                viewModelScope.launch(Dispatchers.IO) {
+                    repository.syncCloudConversations(user.id)
+                }
+                Pair(true, "Success! Logged in with Google & Firebase: ${user.callingSalutation}")
+            } else {
+                val fbErr = firebaseResult.exceptionOrNull()?.localizedMessage ?: "Firebase authentication error"
+                val err = "Firebase Sign-In failed: $fbErr"
                 _googleAuthError.value = err
                 Pair(false, err)
-            } else {
-                val token = idTokenResult.getOrThrow()
-                val firebaseResult = authManager.signInWithGoogleIdToken(token)
-                _isAuthLoading.value = false
-                if (firebaseResult.isSuccess) {
-                    val user = firebaseResult.getOrThrow()
-                    refreshDeveloperVipState()
-                    showNotification("Firebase Authenticated: ${user.callingSalutation}")
-                    voiceManager.speak(com.example.data.security.UserNameHelper.getHindiGreeting(user.callingName, user.title))
-                    viewModelScope.launch(Dispatchers.IO) {
-                        repository.syncCloudConversations(user.id)
-                    }
-                    Pair(true, "Success! Logged in with Google & Firebase: ${user.callingSalutation}")
-                } else {
-                    val fbErr = firebaseResult.exceptionOrNull()?.localizedMessage ?: "Firebase authentication error"
-                    val err = "Firebase Sign-In failed: $fbErr"
-                    _googleAuthError.value = err
-                    Pair(false, err)
-                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             _isAuthLoading.value = false

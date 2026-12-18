@@ -17,8 +17,8 @@ android {
     applicationId = "com.abhishekbhusal.priya"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0.0"
+    versionCode = 2
+    versionName = "1.0.1"
     multiDexEnabled = true
     multiDexKeepProguard = file("multidex-rules.pro")
 

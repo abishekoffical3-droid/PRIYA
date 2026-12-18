@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         (application as? PriyaApplication)?.backgroundManager?.startIfEnabledFromForeground()
+        viewModel.checkPendingGoogleSignIn()
     }
 
     override fun onUserLeaveHint() {
