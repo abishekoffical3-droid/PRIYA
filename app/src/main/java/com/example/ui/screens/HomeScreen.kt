@@ -217,14 +217,14 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                         Text(if (isLiveWallpaperEnabled) "🌸" else "🖼️", fontSize = 18.sp)
                     }
 
-                    // Notification Bell with Red Indicator Dot
+                    // Notification Bell -> read latest notifications aloud
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF181B26))
                             .border(1.dp, Color(0xFF272C3E), CircleShape)
-                            .clickable { viewModel.navigateTo(PriyaScreen.HANDSFREE_STUDIO) },
+                            .clickable { viewModel.readLatestNotificationsSummary() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -285,12 +285,11 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                     ) {
                         // GF MODE / COMPANION BADGE
                         val personaMode by viewModel.personaMode.collectAsState()
-                        val isPouting by viewModel.isPouting.collectAsState()
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(if (isPouting) Color(0xFF381018) else Color(0xFF2E0824))
-                                .border(1.dp, if (isPouting) Color(0xFFFF5555) else Color(0xFFFF2D75), RoundedCornerShape(20.dp))
+                                .background(Color(0xFF2E0824))
+                                .border(1.dp, Color(0xFFFF2D75), RoundedCornerShape(20.dp))
                                 .clickable {
                                     val nextMode = when (personaMode) {
                                         com.example.agent.PriyaPersonaMode.GF_MODE -> com.example.agent.PriyaPersonaMode.FRIENDLY_MODE
@@ -305,9 +304,9 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(if (isPouting) "😤" else personaMode.icon, fontSize = 11.sp)
+                                Text(personaMode.icon, fontSize = 11.sp)
                                 Text(
-                                    if (isPouting) "NAKHARA" else personaMode.name.replace("_MODE", ""),
+                                    personaMode.name.replace("_MODE", ""),
                                     color = Color(0xFFFF85A1),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -317,9 +316,8 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                             }
                         }
 
-                        // ACTIVE EMOTION & NAKHARA LEVEL BADGE
+                        // ACTIVE EMOTION BADGE
                         val currentEmotion by viewModel.currentEmotion.collectAsState()
-                        val nakharaLevel by viewModel.nakharaLevel.collectAsState()
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
@@ -327,7 +325,7 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                                 .border(1.dp, Color(currentEmotion.colorHex), RoundedCornerShape(20.dp))
                                 .clickable {
                                     val next = viewModel.cycleEmotion()
-                                    viewModel.showToast("${next.emoji} ${next.labelNp} (Nakhara L$nakharaLevel)")
+                                    viewModel.showToast("${next.emoji} ${next.labelNp}")
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
@@ -337,7 +335,7 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                             ) {
                                 Text(currentEmotion.emoji, fontSize = 11.sp)
                                 Text(
-                                    "${currentEmotion.labelNp.substringBefore(" ")} (L$nakharaLevel)",
+                                    currentEmotion.labelNp.substringBefore(" "),
                                     color = Color(currentEmotion.colorHex),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -513,14 +511,13 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                                 onClick = {
                                     if (isSpeaking) viewModel.voiceManager.stopSpeaking()
                                     else viewModel.voiceManager.speak(voiceResponseText)
-                                },
-                                modifier = Modifier.size(32.dp)
+                                }
                             ) {
                                 Icon(
                                     imageVector = if (isSpeaking) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
                                     contentDescription = "Speak reply",
                                     tint = Color(0xFFC084FC),
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -631,9 +628,7 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                                     viewModel.startVoiceListening()
                                 }
                             },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("home_mic_button")
+                            modifier = Modifier.testTag("home_mic_button")
                         ) {
                             Icon(
                                 imageVector = if (isListening) Icons.Default.Mic else Icons.Default.MicNone,
@@ -652,8 +647,7 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                                     viewModel.sendMessage(text)
                                     viewModel.navigateTo(PriyaScreen.CHAT)
                                 }
-                            },
-                            modifier = Modifier.size(38.dp)
+                            }
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
@@ -785,21 +779,21 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                     }
                 }
 
-                // Right shortcut: Camera (AI Live Vision)
+                // Right shortcut: Python Automation Scripts
                 Box(
                     modifier = Modifier
                         .weight(0.9f)
                         .height(48.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF140D14))
-                        .border(1.dp, Color(0xFF2A1520), RoundedCornerShape(16.dp))
-                        .clickable { viewModel.navigateTo(PriyaScreen.HANDSFREE_STUDIO) },
+                        .background(Color(0xFF0E1D15))
+                        .border(1.dp, Color(0xFF1F4F32), RoundedCornerShape(16.dp))
+                        .clickable { viewModel.navigateTo(PriyaScreen.TRIGGERS) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.CameraAlt,
-                        contentDescription = "Camera Vision",
-                        tint = Color(0xFFFF3355),
+                        imageVector = Icons.Default.Code,
+                        contentDescription = "Python Automation",
+                        tint = NeonGreen,
                         modifier = Modifier.size(20.dp)
                     )
                 }

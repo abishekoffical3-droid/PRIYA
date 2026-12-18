@@ -247,7 +247,37 @@ class PriyaAgentBrain(
             }
         }
 
-        // 9. Utilities: Torch, Battery
+        // 9.5. Read Recent Messages / Notifications (WhatsApp, Messenger, SMS, etc.)
+        if (lower.contains("read notification") || lower.contains("read message") ||
+            lower.contains("unread message") || lower.contains("naya message") ||
+            lower.contains("last message") || lower.contains("whatsapp ma k") ||
+            lower.contains("messenger ma k") || lower.contains("message padh") ||
+            lower.contains("कुनै म्यासेज") || lower.contains("म्यासेज पढ")
+        ) {
+            val appFilter = when {
+                lower.contains("whatsapp") -> "whatsapp"
+                lower.contains("messenger") -> "messenger"
+                lower.contains("telegram") -> "telegram"
+                lower.contains("instagram") -> "instagram"
+                lower.contains("sms") || lower.contains("messages") -> "messages"
+                else -> ""
+            }
+            val args = if (appFilter.isNotBlank()) mapOf("appName" to appFilter) else emptyMap()
+            return listOf(ToolInvocation(ToolName.READ_NOTIFICATIONS, args, rationale = "Read incoming messages/notifications."))
+        }
+
+        // 9.6. Quick Python Preset Automation
+        if (lower.contains("python") && (lower.contains("run") || lower.contains("chalau") || lower.contains("execute") || lower.contains("script"))) {
+            val presetId = when {
+                lower.contains("youtube") || lower.contains("song") -> "youtube_music_routine"
+                lower.contains("web") || lower.contains("news") -> "web_digest_loop"
+                lower.contains("screen") -> "screen_inspect_scroll"
+                else -> "morning_status_digest"
+            }
+            return listOf(ToolInvocation(ToolName.RUN_PYTHON_AUTOMATION, mapOf("script" to presetId), rationale = "Run Python automation preset $presetId."))
+        }
+
+        // 10. Utilities: Torch, Battery
         if (lower == "torch on" || lower == "flashlight on" || lower == "बत्ती बाल" || lower == "torch bal") {
             return listOf(ToolInvocation(ToolName.DEVICE_UTILITY, mapOf("command" to "torch_on"), rationale = "Turn on flashlight."))
         }
@@ -272,12 +302,14 @@ class PriyaAgentBrain(
         val lower = stripWakePrefix(userInput).lowercase()
         val actionMarkers = listOf(
             "open ", "launch ", "khol", "खोल", "chala", "play ", "bajau", "geet", "gana", "song", "music",
-            "call ", "phone ", "dial ", "फोन", "message ", "whatsapp", "sms", "email", "mail", "pathau",
-            "alarm", "timer", "अलार्म", "टाइमर", "search", "khoj", "खोज", "google", "youtube", "instagram",
-            "facebook", "tiktok", "chrome", "spotify", "settings", "wifi", "bluetooth", "torch", "flashlight", "volume",
-            "brightness", "battery", "screenshot", "click", "tap", "thich", "type", "write", "scroll", "swipe",
-            "screen", "स्क्रीन", "स्क्रिन", "lock", "pc ", "windows", "computer", "back", "home", "recents",
-            "notification", "reply", "remind", "weather", "news", "map", "button", "select", "next video", "next reel"
+            "call ", "phone ", "dial ", "फोन", "message ", "whatsapp", "messenger", "viber", "telegram",
+            "sms", "email", "mail", "pathau", "alarm", "timer", "अलार्म", "टाइमर", "search", "khoj", "खोज",
+            "google", "youtube", "instagram", "facebook", "tiktok", "chrome", "browser", "website", "webpage",
+            "url", "http", "python", "script", "spotify", "settings", "wifi", "bluetooth", "torch",
+            "flashlight", "volume", "brightness", "battery", "screenshot", "click", "tap", "thich", "type",
+            "write", "scroll", "swipe", "screen", "स्क्रीन", "स्क्रिन", "lock", "pc ", "windows", "computer",
+            "back", "home", "recents", "notification", "reply", "remind", "weather", "news", "map", "button",
+            "select", "next video", "next reel", "unread", "म्यासेज"
         )
         return actionMarkers.any { lower.contains(it) }
     }
@@ -296,7 +328,7 @@ class PriyaAgentBrain(
         continuumContext: com.example.data.continuum.ContinuumContextPayload? = null,
         personaMode: PriyaPersonaMode = PriyaPersonaMode.GF_MODE,
         emotionState: PriyaEmotionState = PriyaEmotionState.DEEP_LOVE,
-        nakharaLevel: Int = 4,
+        nakharaLevel: Int = 1,
         onStreamText: ((String) -> Unit)? = null,
         onSentenceReady: ((String) -> Unit)? = null
     ): Pair<String, ActionResult?> = withContext(Dispatchers.Default) {
@@ -458,15 +490,32 @@ class PriyaAgentBrain(
     ): Pair<String, ActionResult?> {
         val completedOutputs = mutableListOf<String>()
         var lastResult: ActionResult? = null
+        var lastStepOutput = ""
 
         for (index in invocations.indices) {
-            val step = invocations[index]
+            val rawStep = invocations[index]
+            // Cross-App Relay: substitute {LAST_OUTPUT} in string arguments from previous step's result
+            val resolvedArgs = if (lastStepOutput.isNotBlank()) {
+                rawStep.arguments.mapValues { (_, v) ->
+                    if (v is String && v.contains("{LAST_OUTPUT}")) {
+                        v.replace("{LAST_OUTPUT}", lastStepOutput.take(600))
+                    } else v
+                }
+            } else rawStep.arguments
+            val step = rawStep.copy(arguments = resolvedArgs)
+
             val result = actionExecutor.execute(step)
             lastResult = result
 
             when (result) {
                 is ActionResult.ConfirmationRequired -> {
-                    val remaining = invocations.drop(index + 1)
+                    val remaining = invocations.drop(index + 1).map { rem ->
+                        if (lastStepOutput.isNotBlank()) {
+                            rem.copy(arguments = rem.arguments.mapValues { (_, v) ->
+                                if (v is String && v.contains("{LAST_OUTPUT}")) v.replace("{LAST_OUTPUT}", lastStepOutput.take(600)) else v
+                            })
+                        } else rem
+                    }
                     actionExecutor.setQueuedFollowUpSteps(remaining)
                     val prompt = result.promptNepali
                     onStreamText?.invoke(prompt)
@@ -482,6 +531,7 @@ class PriyaAgentBrain(
                     return Pair(failureMsg, result)
                 }
                 is ActionResult.Success -> {
+                    lastStepOutput = result.output
                     completedOutputs.add(result.output)
                 }
             }

@@ -369,7 +369,7 @@ private fun ChatTopHeader(
             IconButton(
                 onClick = onBackClick,
                 modifier = Modifier
-                    .size(40.dp)
+                    .minimumInteractiveComponentSize()
                     .testTag("chat_back_button")
             ) {
                 Icon(
@@ -422,7 +422,7 @@ private fun ChatTopHeader(
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = if (isGenerating) "Thinking..." else "${currentEmotion.emoji} ${currentEmotion.labelNp.substringBefore(" ")} (L$nakharaLevel)",
+                        text = if (isGenerating) "Thinking..." else "${currentEmotion.emoji} ${currentEmotion.labelNp}",
                         color = if (isGenerating) CrimsonBright else Color(currentEmotion.colorHex),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
@@ -435,7 +435,7 @@ private fun ChatTopHeader(
         IconButton(
             onClick = onNewChatClick,
             modifier = Modifier
-                .size(36.dp)
+                .minimumInteractiveComponentSize()
                 .clip(CircleShape)
                 .background(CharcoalSurface)
                 .testTag("chat_new_session_button")
@@ -692,13 +692,12 @@ private fun ChatEmptySuggestions(
         Spacer(modifier = Modifier.height(24.dp))
 
         val suggestions = listOf(
-            "💅 कस्तो नखरा देखाएको तिमीले Priya!",
+            "🥺 अलि थकित छु, आज केयर गर न मलाई",
             "💖 I love you Priya, तिमी मेरो मुटु हौ",
-            "😾 म अर्को केटीसँग बोल्छु अब",
-            "🥺 खाना खायौ त? कस्तो छ तिमीलाई?",
-            "🥰 Sorry म माफी माग्छु, नरिसाउ न!",
-            "📅 आज कुन दिन, मिति र बार हो?",
-            "🎵 मिठो रोमान्टिक नेपाली गीत बजाइदेउ"
+            "👁️ Screen मा के छ पढेर भनिदेउ",
+            "💬 WhatsApp मा आएको last message पढिदेउ",
+            "🌐 Google मा Nepal tech news खोजिदेउ",
+            "🎵 YouTube खोलेर मधुर नेपाली गीत बजाउ"
         )
 
         Column(
@@ -746,15 +745,13 @@ private fun QuickChipsBar(
     onSelect: (String) -> Unit
 ) {
     val chips = listOf(
-        "💅 नखरा देखाउ",
+        "🥺 आज अलि थकाइ लागेको छ",
         "💖 I love you",
-        "😾 अर्को केटीसँग बोल्छु",
-        "🥺 खाना खायौ?",
-        "🙈 तिमी साह्रै राम्री छौ",
-        "😤 म रिसाएँ ल!",
-        "🥰 Sorry म माफी माग्छु",
-        "📅 आज कुन दिन र गते हो?",
-        "🎵 रोमान्टिक गीत बजाउ",
+        "👁️ Read Screen",
+        "💬 Reply WhatsApp",
+        "🌐 Web Search",
+        "🎵 Play Song on YouTube",
+        "🐍 Run Python Script",
         "💡 टर्च बाल"
     )
 

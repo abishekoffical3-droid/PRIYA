@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +11,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,13 +53,14 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
     val isGeminiTtsSynthesizing by viewModel.isGeminiTtsSynthesizing.collectAsState()
     val selectedVoiceProfile by viewModel.selectedVoiceProfile.collectAsState()
     val selectedCoreStyle by viewModel.selectedCoreStyle.collectAsState()
+    val isMicMuted by viewModel.isMicMuted.collectAsState()
+    val isOutputMuted by viewModel.isOutputMuted.collectAsState()
+    val callDurationSeconds by viewModel.callDurationSeconds.collectAsState()
+    val currentEmotion by viewModel.currentEmotion.collectAsState()
 
-    var isMuted by remember { mutableStateOf(false) }
     var showMicInfoDialog by remember { mutableStateOf(false) }
     var quickTextInput by remember { mutableStateOf("") }
     var showExpressiveAvatar by remember { mutableStateOf(true) }
-    val currentEmotion by viewModel.currentEmotion.collectAsState()
-    val isPouting by viewModel.isPouting.collectAsState()
 
     val context = androidx.compose.ui.platform.LocalContext.current
     var hasMicPermission by remember {
@@ -93,9 +96,15 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
     LaunchedEffect(Unit) {
         if (!hasMicPermission) {
             micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
-        } else if (!isListening) {
+        } else if (!isMicSessionActive && !isListening) {
             viewModel.startVoiceListening()
         }
+    }
+
+    val formattedCallTimer = remember(callDurationSeconds) {
+        val mins = callDurationSeconds / 60L
+        val secs = callDurationSeconds % 60L
+        String.format("%02d:%02d", mins, secs)
     }
 
     Box(
@@ -104,108 +113,88 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
             .background(PureBlack)
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(20.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Bar: Mode & Language Switcher
+            // Top Bar: Call Connection Indicator + Timer + Profile + Exit
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Box(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(if (isMicSessionActive || isListening) CrimsonBright else if (isSpeaking) NeonCyan else NeonGreen)
+                            .background(
+                                when {
+                                    isMicMuted -> Color(0xFFFFB74D)
+                                    isSpeaking -> NeonCyan
+                                    isMicSessionActive || isListening -> NeonGreen
+                                    else -> CrimsonBright
+                                }
+                            )
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "PRIYA LIVE VOICE TRANSMISSION",
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 1.2.sp
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val currentEmotion by viewModel.currentEmotion.collectAsState()
-                    val nakharaLevel by viewModel.nakharaLevel.collectAsState()
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(currentEmotion.colorHex).copy(alpha = 0.20f))
-                            .border(1.dp, Color(currentEmotion.colorHex), RoundedCornerShape(12.dp))
-                            .clickable {
-                                val next = viewModel.cycleEmotion()
-                                viewModel.showToast("${next.emoji} Priya Emotion: ${next.labelNp}")
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
+                    Column {
                         Text(
-                            text = "${currentEmotion.emoji} ${currentEmotion.labelNp.substringBefore(" ")} L$nakharaLevel",
-                            color = Color(currentEmotion.colorHex),
-                            fontSize = 10.sp,
+                            text = if (isMicSessionActive) "PRIYA VOICE CALL • $formattedCallTimer" else "PRIYA VOICE CALL",
+                            color = TextPrimary,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 0.8.sp
+                        )
+                        Text(
+                            text = if (isElevenLabsVoiceEnabled) "${selectedVoiceProfile.name.substringBefore(" (")} • ElevenLabs"
+                            else "${selectedVoiceProfile.name.substringBefore(" (")} • Human Neural",
+                            color = NeonGreen,
+                            fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace
                         )
                     }
+                }
 
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    val isVoiceSynthesizing = isElevenLabsSynthesizing || isGeminiTtsSynthesizing
-                    val shortProfileName = selectedVoiceProfile.name.substringBefore(" (")
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF10301B))
-                            .border(1.dp, NeonGreen, RoundedCornerShape(12.dp))
-                            .clickable { viewModel.navigateTo(PriyaScreen.SETTINGS) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isVoiceSynthesizing) {
-                                CircularProgressIndicator(color = NeonGreen, strokeWidth = 1.5.dp, modifier = Modifier.size(10.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                            }
-                            Text(
-                                text = when {
-                                    isVoiceSynthesizing -> "⚡ Streaming..."
-                                    isElevenLabsVoiceEnabled -> "🌸 $shortProfileName • EL"
-                                    else -> "🌸 $shortProfileName • Neural"
-                                },
-                                color = NeonGreen,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isElevenLabsSynthesizing || isGeminiTtsSynthesizing) {
+                        CircularProgressIndicator(
+                            color = NeonGreen,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                     }
-
-                    Spacer(modifier = Modifier.width(6.dp))
 
                     IconButton(
                         onClick = { viewModel.navigateTo(PriyaScreen.HANDSFREE_STUDIO) },
                         modifier = Modifier.testTag("voice_handsfree_button")
                     ) {
-                        Icon(Icons.Default.SettingsAccessibility, contentDescription = "Hands-Free & Accessibility", tint = CrimsonBright)
+                        Icon(
+                            Icons.Default.SettingsAccessibility,
+                            contentDescription = "Hands-Free & Accessibility",
+                            tint = CrimsonBright
+                        )
                     }
 
                     IconButton(
                         onClick = { showMicInfoDialog = true },
                         modifier = Modifier.testTag("voice_info_button")
                     ) {
-                        Icon(Icons.Default.HelpOutline, contentDescription = "Why mic stops", tint = TextSecondary)
+                        Icon(
+                            Icons.Default.HelpOutline,
+                            contentDescription = "Call mode help",
+                            tint = TextSecondary
+                        )
                     }
 
-                    // Exit Button
                     IconButton(
                         onClick = {
                             viewModel.stopVoiceListening()
@@ -213,16 +202,20 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                         },
                         modifier = Modifier.testTag("voice_exit_button")
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Exit Voice Mode", tint = TextSecondary)
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Exit Voice Call",
+                            tint = TextSecondary
+                        )
                     }
                 }
             }
 
-            // Language Selector Chips & Continuous Mode Toggle
+            // Language + Mode Selector Chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -236,6 +229,7 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                         val isSelected = currentLang == code
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(if (isSelected) CrimsonPrimary else CharcoalSurface)
                                 .border(1.dp, if (isSelected) CrimsonBright else CrimsonBorder.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
@@ -253,15 +247,16 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                     }
                 }
 
-                // Continuous Mic Toggle
+                // Auto-Mic Continuous Call Mode Toggle
                 Box(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isContinuousVoice) CrimsonDark.copy(alpha = 0.5f) else CharcoalSurface)
-                        .border(1.dp, if (isContinuousVoice) CrimsonBright else CharcoalElevated, RoundedCornerShape(16.dp))
-                        .clickable { viewModel.toggleContinuousVoice(!isContinuousVoice) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("voice_continuous_toggle")
+                        .background(if (isContinuousVoice) Color(0xFF0E2B19) else CharcoalSurface)
+                        .border(1.dp, if (isContinuousVoice) NeonGreen else CharcoalElevated, RoundedCornerShape(16.dp))
+                    .clickable { viewModel.toggleContinuousVoice(!isContinuousVoice) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("voice_continuous_toggle")
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
@@ -272,8 +267,8 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = if (isContinuousVoice) "AUTO-MIC" else "MANUAL",
-                            color = if (isContinuousVoice) Color.White else TextSecondary,
+                            text = if (isContinuousVoice) "HANDS-FREE CALL" else "SINGLE TURN",
+                            color = if (isContinuousVoice) NeonGreen else TextSecondary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
@@ -282,7 +277,7 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                 }
             }
 
-            // Permission or Gemini status banner
+            // Mic permission card if missing
             if (!hasMicPermission) {
                 GlassCard(
                     modifier = Modifier
@@ -305,58 +300,57 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                                 fontFamily = FontFamily.Monospace
                             )
                             Text(
-                                text = "Tap here to grant microphone permission for live voice conversation",
+                                text = "Tap here to allow microphone for hands-free voice call",
                                 color = TextSecondary,
                                 fontSize = 10.sp
                             )
                         }
-                        Icon(Icons.Default.ArrowForward, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-            } else if (!viewModel.hasValidGeminiKey()) {
-                GlassCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.navigateTo(PriyaScreen.SETTINGS) },
-                    borderColor = NeonGreen
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Default.Psychology, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(20.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "FIREBASE AI LOGIC READY",
-                                color = NeonGreen,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                            Text(
-                                text = "Powered by Gemini 4 Hydrogen — tap to customize voice or backup models.",
-                                color = TextSecondary,
-                                fontSize = 10.sp
-                            )
-                        }
-                        Icon(Icons.Default.ArrowForward, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp))
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // Status message
-            Text(
-                text = voiceStatusMessage,
-                color = if (isListening) CrimsonBright else NeonCyan,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold
-            )
+            // Live Status & Barge-In Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = voiceStatusMessage,
+                    color = when {
+                        isMicMuted -> Color(0xFFFFB74D)
+                        isListening -> NeonGreen
+                        isSpeaking -> NeonCyan
+                        else -> CrimsonBright
+                    },
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                )
+                if (isSpeaking) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF33091B))
+                            .border(1.dp, CrimsonBright, RoundedCornerShape(12.dp))
+                            .clickable { viewModel.bargeInVoice() }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("voice_barge_in_pill")
+                    ) {
+                        Text(
+                            text = "✋ INTERRUPT",
+                            color = CrimsonBright,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
 
-            // Center: EXPRESSIVE LIP-SYNC AVATAR OR QUANTUM AI CORE (Tap during speech for instant barge-in)
+            // Center: Expressive Avatar / Quantum Core + Live Call Transcript
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -367,7 +361,7 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 6.dp)
+                        modifier = Modifier.padding(bottom = 4.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -406,28 +400,27 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                             PriyaExpressiveAvatar(
                                 emotionState = currentEmotion,
                                 isSpeaking = isSpeaking,
-                                isListening = isListening || isMicSessionActive,
+                                isListening = isListening || (isMicSessionActive && !isMicMuted),
                                 audioLevel = rmsLevel,
-                                isPouting = isPouting,
-                                avatarSize = 232.dp
+                                isPouting = false,
+                                avatarSize = 216.dp
                             )
                         } else {
                             PriyaAiCore(
                                 state = aiState,
                                 style = selectedCoreStyle,
                                 audioLevel = rmsLevel,
-                                coreSize = 260.dp
+                                coreSize = 236.dp
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                    // LIVE TRANSCRIPTION DISPLAY
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 180.dp),
+                            .heightIn(max = 170.dp),
                         borderColor = CrimsonBorder
                     ) {
                         Column(
@@ -436,7 +429,7 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                                 .verticalScroll(rememberScrollState())
                         ) {
                             Text(
-                                text = "LIVE TRANSCRIPTION",
+                                text = "LIVE CALL TRANSCRIPT",
                                 color = CrimsonBright,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
@@ -447,10 +440,10 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
 
                             if (liveTranscription.isNotBlank()) {
                                 Row {
-                                    Text("USER: ", color = NeonCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                                    Text("YOU: ", color = NeonCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                                     Text(liveTranscription, color = TextPrimary, fontSize = 13.sp)
                                 }
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
                             }
 
                             Row {
@@ -462,45 +455,20 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                 }
             }
 
-            // Quick interactive prompt pills & Test Speaker
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "QUICK VOICE PROMPTS",
-                    color = TextTertiary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
-                )
-                TextButton(
-                    onClick = { viewModel.voiceManager.testGirlVoice() },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text("🔊 TEST SPEAKER", color = NeonCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                }
-            }
-
+            // Quick Smart Command Pills
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 2.dp),
+                    .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val voicePills = listOf(
-                    Pair("🌸 नमस्ते प्रिया", "नमस्ते प्रिया, कस्तो छ?"),
-                    Pair("🎵 गीत बजाउ", "YouTube ma Kesariya song play gara"),
-                    Pair("💰 मेरो खर्च", "मेरो खर्च हिसाब देखाउ"),
-                    Pair("📱 युट्युब खोल", "YouTube khol"),
-                    Pair("🔥 Free Fire", "Free Fire khol"),
-                    Pair("🎮 गेम मोड", "game mode on"),
-                    Pair("⭐ आजको तिथि", "आज के तिथि हो?"),
-                    Pair("💡 के गर्न सक्छौ?", "timi kk garna sakxau?"),
-                    Pair("🌸 Hello Priya!", "Hello Priya, how are you?")
+                    Pair("👁️ स्क्रीन पढ", "screen ma k chha padh ani maile aba k garne?"),
+                    Pair("📩 मेसेज पढ", "unread messages padh"),
+                    Pair("🌐 Web Search", "search today nepal news in browser"),
+                    Pair("📱 युट्युब", "YouTube ma Kesariya song play gara"),
+                    Pair("🐍 Python", "run python script"),
+                    Pair("🌸 कस्तो छ?", "नमस्ते प्रिया, कस्तो छ?")
                 )
                 items(voicePills) { (label, command) ->
                     Box(
@@ -509,7 +477,7 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                             .background(CharcoalSurface)
                             .border(1.dp, CrimsonBorder.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                             .clickable { viewModel.sendVoicePrompt(command) }
-                            .padding(vertical = 6.dp, horizontal = 10.dp),
+                            .padding(vertical = 7.dp, horizontal = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -523,67 +491,56 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // PRIMARY BUTTONS: STOP, MIC, POPUP MIC, MUTE, TEXT MODE
+            // CALL-SYSTEM CONTROL DOCK (4 Clean Controls: Mic Mute, Connect/End Call, Speaker Mute, Chat)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color(0xFF10131D))
+                    .border(1.dp, Color(0xFF23283A), RoundedCornerShape(28.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // STOP
+                // 1. Mute Mic (pauses capture during call without ending session)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     IconButton(
-                        onClick = {
-                            viewModel.stopVoiceListening()
-                        },
+                        onClick = { viewModel.toggleMicMute() },
                         modifier = Modifier
                             .size(50.dp)
                             .clip(CircleShape)
-                            .background(CharcoalSurface)
-                            .border(1.dp, CrimsonBorder, CircleShape)
-                            .testTag("voice_stop_button")
+                            .background(if (isMicMuted) Color(0xFF3E2600) else CharcoalSurface)
+                            .border(1.dp, if (isMicMuted) Color(0xFFFFB74D) else CharcoalElevated, CircleShape)
+                            .testTag("voice_mic_mute_button")
                     ) {
-                        Icon(Icons.Default.Stop, contentDescription = "Stop", tint = CrimsonBright)
+                        Icon(
+                            imageVector = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                            contentDescription = if (isMicMuted) "Unmute Microphone" else "Mute Microphone",
+                            tint = if (isMicMuted) Color(0xFFFFB74D) else TextPrimary
+                        )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("STOP", color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        if (isMicMuted) "MIC OFF" else "MIC ON",
+                        color = if (isMicMuted) Color(0xFFFFB74D) else TextSecondary,
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
                 }
 
-                // GOOGLE VOICE MODAL (100% RELIABLE SYSTEM DIALOG)
+                // 2. Main Call Connect / End Call Button
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    IconButton(
-                        onClick = {
-                            viewModel.stopVoiceListening()
-                            try {
-                                speechDialogLauncher.launch(viewModel.voiceManager.createSpeechRecognizerIntent())
-                            } catch (_: Exception) {
-                                viewModel.startVoiceListening()
-                            }
-                        },
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF0B192E))
-                            .border(1.dp, NeonCyan, CircleShape)
-                            .testTag("voice_google_dialog_button")
-                    ) {
-                        Icon(Icons.Default.GraphicEq, contentDescription = "Google Speech Dialog", tint = NeonCyan)
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("POPUP MIC", color = NeonCyan, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                }
-
-                // MIC / PERSISTENT VOICE TOGGLE (CENTER LARGER)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val callConnected = isMicSessionActive || isListening
                     Box(
                         modifier = Modifier
-                            .size(72.dp)
+                            .size(68.dp)
                             .clip(CircleShape)
-                            .background(if (isMicSessionActive || isListening) CrimsonBright else CharcoalElevated)
-                            .border(2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                            .background(if (callConnected) Color(0xFFD50000) else Color(0xFF00C853))
+                            .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
                             .clickable {
-                                if (isMicSessionActive || isListening) {
+                                if (callConnected) {
                                     viewModel.stopVoiceListening()
                                 } else {
                                     viewModel.startVoiceListening()
@@ -593,49 +550,49 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (isMicSessionActive || isListening) Icons.Default.Mic else Icons.Default.MicOff,
-                            contentDescription = "Toggle Mic",
+                            imageVector = if (callConnected) Icons.Default.CallEnd else Icons.Default.Call,
+                            contentDescription = if (callConnected) "End Voice Call" else "Start Voice Call",
                             tint = Color.White,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(32.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        if (isMicSessionActive) "ALWAYS ON" else if (isListening) "LISTENING" else "TAP TO TALK",
-                        color = CrimsonBright,
-                        fontSize = 10.sp,
+                        text = if (callConnected) "END CALL" else "START CALL",
+                        color = if (callConnected) CrimsonBright else NeonGreen,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace
                     )
                 }
 
-                // MUTE
+                // 3. Speaker Mute (wired directly to VoiceManager._isOutputMuted)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     IconButton(
-                        onClick = {
-                            isMuted = !isMuted
-                            if (isMuted) {
-                                viewModel.voiceManager.stopSpeaking()
-                            }
-                        },
+                        onClick = { viewModel.toggleOutputMute() },
                         modifier = Modifier
                             .size(50.dp)
                             .clip(CircleShape)
-                            .background(CharcoalSurface)
-                            .border(1.dp, CrimsonBorder, CircleShape)
+                            .background(if (isOutputMuted) Color(0xFF3A0F18) else CharcoalSurface)
+                            .border(1.dp, if (isOutputMuted) CrimsonBright else CharcoalElevated, CircleShape)
                             .testTag("voice_mute_button")
                     ) {
                         Icon(
-                            imageVector = if (isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                            contentDescription = "Mute",
-                            tint = if (isMuted) Color.Red else TextSecondary
+                            imageVector = if (isOutputMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isOutputMuted) "Unmute Speaker" else "Mute Speaker",
+                            tint = if (isOutputMuted) CrimsonBright else TextPrimary
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(if (isMuted) "MUTED" else "MUTE", color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        if (isOutputMuted) "SPEAKER OFF" else "SPEAKER",
+                        color = if (isOutputMuted) CrimsonBright else TextSecondary,
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
                 }
 
-                // TEXT MODE
+                // 4. Popup System Speech / Text Chat Switcher
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     IconButton(
                         onClick = {
@@ -647,30 +604,32 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                             .size(50.dp)
                             .clip(CircleShape)
                             .background(CharcoalSurface)
-                            .border(1.dp, CrimsonBorder, CircleShape)
+                            .border(1.dp, CharcoalElevated, CircleShape)
                             .testTag("voice_text_mode_button")
                     ) {
-                        Icon(Icons.Default.Chat, contentDescription = "Text Mode", tint = TextSecondary)
+                        Icon(
+                            Icons.AutoMirrored.Filled.Chat,
+                            contentDescription = "Switch to Chat",
+                            tint = NeonCyan
+                        )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("TEXT MODE", color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text("CHAT", color = NeonCyan, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Quick Voice Test input bar (allows instant voice testing even when mic is silent or busy)
+            // Quick Text Command Input Bar (plus optional System Mic button inside row)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
                     value = quickTextInput,
                     onValueChange = { quickTextInput = it },
-                    placeholder = { Text("Type message or command here...", fontSize = 11.sp, color = TextTertiary) },
+                    placeholder = { Text("Type command or speak anytime...", fontSize = 11.5.sp, color = TextTertiary) },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("voice_quick_input"),
@@ -686,6 +645,25 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
 
                 IconButton(
                     onClick = {
+                        viewModel.stopVoiceListening()
+                        try {
+                            speechDialogLauncher.launch(viewModel.voiceManager.createSpeechRecognizerIntent())
+                        } catch (_: Exception) {
+                            viewModel.startVoiceListening()
+                        }
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0B192E))
+                        .border(1.dp, NeonCyan.copy(alpha = 0.6f), CircleShape)
+                        .testTag("voice_google_dialog_button")
+                ) {
+                    Icon(Icons.Default.GraphicEq, contentDescription = "System Speech Dialog", tint = NeonCyan)
+                }
+
+                IconButton(
+                    onClick = {
                         if (quickTextInput.isNotBlank()) {
                             val msg = quickTextInput.trim()
                             quickTextInput = ""
@@ -693,26 +671,25 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                         }
                     },
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(CrimsonPrimary)
                         .testTag("voice_quick_send_button")
                 ) {
-                    Icon(Icons.Default.Send, contentDescription = "Speak Input", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send voice prompt", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
         }
 
-        // MIC HELP DIALOG
         if (showMicInfoDialog) {
             AlertDialog(
                 onDismissRequest = { showMicInfoDialog = false },
                 icon = {
-                    Icon(Icons.Default.Mic, contentDescription = null, tint = CrimsonBright, modifier = Modifier.size(32.dp))
+                    Icon(Icons.Default.Call, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(32.dp))
                 },
                 title = {
                     Text(
-                        text = "Why Microphone Stops Listening",
+                        text = "How PRIYA Voice Call Works",
                         color = TextPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
@@ -722,20 +699,20 @@ fun LiveVoiceScreen(viewModel: PriyaViewModel) {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "1. Android OS Battery Conservation:\nAndroid speech recognizer pauses after silence to preserve battery life.",
+                            text = "1. Live Phone-Call Experience:\nTap START CALL once to talk continuously. After PRIYA finishes replying in her human neural voice, the mic automatically resumes listening.",
                             color = TextSecondary,
                             fontSize = 12.sp,
                             lineHeight = 17.sp
                         )
                         Text(
-                            text = "2. Continuous Conversation:\nEnable 'CONTINUOUS' mode above to automatically rearm the microphone after Priya finishes speaking.",
-                            color = CrimsonBright,
+                            text = "2. Mute Mic vs End Call:\nUse MIC OFF to pause listening temporarily while keeping your call connected, or tap the red END CALL button to hang up.",
+                            color = NeonGreen,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             lineHeight = 17.sp
                         )
                         Text(
-                            text = "3. Manual Mode:\nTap the central mic orb whenever you wish to speak or give a command.",
+                            text = "3. Instant Interrupt (Barge-In):\nTap the avatar or INTERRUPT pill anytime while PRIYA is speaking to cut in immediately.",
                             color = TextSecondary,
                             fontSize = 12.sp,
                             lineHeight = 17.sp

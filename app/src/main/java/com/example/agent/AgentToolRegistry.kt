@@ -151,11 +151,51 @@ object AgentToolRegistry {
         register(
             AgentToolDefinition(
                 name = ToolName.SEND_NOTIFICATION_REPLY,
-                displayName = "Reply to Latest Notification",
-                description = "Replies directly to the latest incoming messaging notification or active chat box. HIGH-RISK: asks user confirmation first.",
+                displayName = "Reply to Message / Notification",
+                description = "Hands-free reply to incoming WhatsApp, Messenger, SMS, Telegram, or Instagram notifications (or active foreground chat). Supports optional appName & sender filters. HIGH-RISK: asks confirmation first.",
                 riskLevel = ActionRiskLevel.HIGH_RISK_CONSEQUENTIAL,
                 parameters = listOf(
-                    ToolParam("message", "string", "Reply text to send", required = true)
+                    ToolParam("message", "string", "Reply text to send", required = true),
+                    ToolParam("appName", "string", "Optional messaging app name (whatsapp, messenger, messages, telegram, instagram)", required = false),
+                    ToolParam("sender", "string", "Optional contact or sender name to match", required = false)
+                )
+            )
+        )
+
+        register(
+            AgentToolDefinition(
+                name = ToolName.READ_NOTIFICATIONS,
+                displayName = "Read Recent Messages & Notifications",
+                description = "Reads recent incoming messages and notifications from WhatsApp, Messenger, SMS, Instagram, or all apps aloud without touching the screen.",
+                riskLevel = ActionRiskLevel.LOW_RISK_REVERSIBLE,
+                parameters = listOf(
+                    ToolParam("appName", "string", "Optional app filter (e.g. whatsapp, messenger, messages)", required = false)
+                )
+            )
+        )
+
+        register(
+            AgentToolDefinition(
+                name = ToolName.BROWSER_AUTOMATION,
+                displayName = "Browser Control & Live Web Reader",
+                description = "Searches the web, opens websites in browser, or fetches and summarizes live webpage content hands-free.",
+                riskLevel = ActionRiskLevel.LOW_RISK_REVERSIBLE,
+                parameters = listOf(
+                    ToolParam("action", "string", "Browser operation", required = true, allowedValues = listOf("search_and_summarize", "read_url", "open_url", "open_search")),
+                    ToolParam("targetOrQuery", "string", "Search query or website URL", required = true),
+                    ToolParam("engine", "string", "Optional search engine (google, youtube, wikipedia, maps)", required = false)
+                )
+            )
+        )
+
+        register(
+            AgentToolDefinition(
+                name = ToolName.RUN_PYTHON_AUTOMATION,
+                displayName = "Run Python 3 Automation Script",
+                description = "Executes a Python 3 automation script inside PRIYA's safe interpreter with access to open_app, tap, type_text, scroll, read_screen, search_web, fetch_url, read_notifications, battery, and speak.",
+                riskLevel = ActionRiskLevel.MEDIUM_RISK,
+                parameters = listOf(
+                    ToolParam("script", "string", "Python 3 script code or preset id (morning_status_digest, web_digest_loop, youtube_music_routine, screen_inspect_scroll)", required = true)
                 )
             )
         )

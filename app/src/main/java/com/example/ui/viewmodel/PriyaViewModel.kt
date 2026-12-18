@@ -582,8 +582,18 @@ class PriyaViewModel(
     val selectedVoiceProfile: StateFlow<com.example.voice.NeuralVoiceProfile> = voiceManager.selectedVoiceProfile
     val allVoiceProfiles: List<com.example.voice.NeuralVoiceProfile> = voiceManager.allVoiceProfiles
     val activeEngineName: StateFlow<String> = voiceManager.activeEngineName
+    val onlyHumanNeuralVoice: StateFlow<Boolean> = voiceManager.onlyHumanNeuralVoice
+    val isMicMuted: StateFlow<Boolean> = voiceManager.isMicMuted
+    val isOutputMuted: StateFlow<Boolean> = voiceManager.isOutputMuted
+    val callDurationSeconds: StateFlow<Long> = voiceManager.callDurationSeconds
 
-    private val _voiceResponseText = MutableStateFlow("Tap the microphone or say 'Hey Priya' to begin.")
+    private val _pythonScriptOutput = MutableStateFlow<String?>(null)
+    val pythonScriptOutput: StateFlow<String?> = _pythonScriptOutput.asStateFlow()
+
+    private val _isPythonRunning = MutableStateFlow(false)
+    val isPythonRunning: StateFlow<Boolean> = _isPythonRunning.asStateFlow()
+
+    private val _voiceResponseText = MutableStateFlow("Tap Call to talk with PRIYA anytime.")
     val voiceResponseText: StateFlow<String> = _voiceResponseText
 
     // Memory, Projects, Tasks, Notes
@@ -730,6 +740,11 @@ class PriyaViewModel(
                     _aiState.value = PriyaAiState.IDLE
                 }
             }
+        }
+
+        // Surface Python speak() lines into live caption without causing double TTS during voice turns
+        actionExecutor.onPythonSpeak = { spokenLine ->
+            _voiceResponseText.value = spokenLine
         }
 
         refreshDatasetStats()
@@ -1839,7 +1854,69 @@ class PriyaViewModel(
 
     fun toggleContinuousVoice(enabled: Boolean) {
         voiceManager.setContinuousMode(enabled)
-        showNotification(if (enabled) "Continuous Mic ON (Always Listening)" else "Push-to-Talk Mic Mode")
+        showNotification(if (enabled) "Auto-Mic Call Mode ON" else "Manual Call Mode")
+    }
+
+    fun toggleOnlyHumanNeuralVoice(enabled: Boolean) {
+        voiceManager.setOnlyHumanNeuralVoice(enabled)
+        showNotification(
+            if (enabled) "Only Human Neural Voice ON (No Robot TTS)"
+            else "Device Offline Fallback Allowed"
+        )
+    }
+
+    fun toggleMicMute() {
+        val next = !voiceManager.isMicMuted.value
+        voiceManager.setMicMuted(next)
+        showNotification(if (next) "Call Mic Muted" else "Call Mic Active")
+    }
+
+    fun toggleOutputMute() {
+        val next = !voiceManager.isOutputMuted.value
+        voiceManager.setOutputMuted(next)
+        showNotification(if (next) "Speaker Muted" else "Speaker Unmuted")
+    }
+
+    fun readLatestNotificationsSummary() {
+        viewModelScope.launch {
+            val summary = com.example.notifications.PriyaNotificationListenerService.getRecentNotificationsSummary()
+            _voiceResponseText.value = summary
+            showNotification("Notifications checked")
+            _aiState.value = PriyaAiState.SPEAKING
+            voiceManager.speak(summary) {
+                _aiState.value = idleOrListeningState()
+            }
+        }
+    }
+
+    fun runPythonAutomationScript(scriptOrPreset: String, allowConsequential: Boolean = false) {
+        if (scriptOrPreset.isBlank()) return
+        viewModelScope.launch {
+            _isPythonRunning.value = true
+            val res = actionExecutor.executeRunPythonAutomation(scriptOrPreset, allowConsequential = allowConsequential)
+            _isPythonRunning.value = false
+            when (res) {
+                is com.example.agent.ActionResult.Success -> {
+                    _pythonScriptOutput.value = res.output
+                    _voiceResponseText.value = res.output
+                    showNotification("Python script completed (${res.verificationDetails})")
+                    voiceManager.speak(res.output) {
+                        _aiState.value = idleOrListeningState()
+                    }
+                }
+                is com.example.agent.ActionResult.Failure -> {
+                    _pythonScriptOutput.value = "Error: ${res.error}"
+                    showNotification("Python error: ${res.error}")
+                }
+                is com.example.agent.ActionResult.ConfirmationRequired -> {
+                    _pythonScriptOutput.value = res.promptNepali
+                    _voiceResponseText.value = res.promptNepali
+                    voiceManager.speak(res.promptNepali) {
+                        _aiState.value = idleOrListeningState()
+                    }
+                }
+            }
+        }
     }
 
     fun setVoiceLanguage(langCode: String) {

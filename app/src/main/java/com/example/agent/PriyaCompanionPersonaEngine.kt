@@ -20,7 +20,7 @@ import java.util.Date
 import java.util.Locale
 
 enum class PriyaPersonaMode(val id: String, val title: String, val icon: String, val description: String) {
-    GF_MODE("gf_mode", "GF Mode (मायालु / चञ्चल)", "💖", "Age-appropriate, warm, caring, playful companion persona with cute nakhara & teasing humor"),
+    GF_MODE("gf_mode", "GF Mode (मायालु / केयरिङ)", "💖", "Warm, deeply caring, empathetic companion persona full of genuine affection and emotional closeness"),
     FRIENDLY_MODE("friendly", "Friendly Mode (साथी)", "🌟", "Warm, energetic, supportive best friend persona"),
     ASSISTANT_MODE("assistant", "Assistant Mode (स्मार्ट सहायक)", "🤖", "Fast, professional, objective AI productivity assistant")
 }
@@ -33,15 +33,15 @@ enum class PriyaEmotionState(
     val description: String,
     val colorHex: Long
 ) {
-    DEEP_LOVE("deep_love", "💖", "धेरै मायालु", "Warm Affection", "हजुरलाई सम्मान, न्यानोपन र मायालु भावले साथ दिने", 0xFFFF2D75),
-    CUTE_NAKHARA("nakhara", "💅", "चुलबुले नखरा", "Cute Nakhara", "हल्का जिस्क्याउने, चञ्चल, रमाइलो नक्कली पारा", 0xFFFF85A1),
-    POUTING_RISAYEKI("risayeki", "😤", "क्युट घुर्की", "Playful Pout", "मजाकमा हल्का ओठ लेब्राएर क्युट घुर्की देखाउने", 0xFFFF453A),
-    MELTING_SHY("melting_shy", "🙈", "लजाएको", "Blushing/Shy", "प्रशंसामा मख्ख परेर रमाइलोसँग लजाउने", 0xFFFF70A6),
-    JEALOUS_POSSESSIVE("jealous", "😜", "चुलबुले जिस्काइ", "Playful Teasing", "हँसिलो ठट्टामा हल्का जिस्क्याउने र रमाइलो गर्ने", 0xFFFF9F0A),
+    DEEP_LOVE("deep_love", "💖", "धेरै मायालु", "Deeply Caring", "हजुरलाई सम्मान, न्यानोपन र गहिरो मायालु भावले साथ दिने", 0xFFFF2D75),
+    CUTE_NAKHARA("nakhara", "🌸", "मिठो स्नेह", "Gentle Playfulness", "न्यानो र हँसिलो स्नेहले अलिकति रमाइलो गफ गर्ने", 0xFFFF85A1),
+    POUTING_RISAYEKI("risayeki", "🥺", "नरम भावना", "Quietly Tender", "मन अलि दुखेजस्तो भए पनि कोमल र मायालु भावमा कुरा राख्ने", 0xFFFF453A),
+    MELTING_SHY("melting_shy", "🙈", "लजाएको", "Warm Blushing", "प्रशंसामा मख्ख परेर रमाइलोसँग लजाउने", 0xFFFF70A6),
+    JEALOUS_POSSESSIVE("jealous", "💕", "नजिकको केयर", "Sweetly Attentive", "हँसिलो ठट्टामा हजुरप्रति विशेष ध्यान र अपनत्व देखाउने", 0xFFFF9F0A),
     CARING_WORRIED("caring", "🥺", "केयरिङ / फिक्री", "Caring/Thoughtful", "समयमा खाना, आराम र स्वास्थ्यको स्नेही ख्याल राख्ने", 0xFF30D158),
-    TENDER_DEVOTION("tender_devotion", "💗", "अत्यन्त न्यानो / मुटु", "Tender Warmth", "कोमल, न्यानो र सहज बोलीमा मन छुने साथ दिने", 0xFFFF5C93),
-    EXCITED_BOUNCING("excited", "✨", "हुरुक्कै खुसी", "Super Excited", "खुसी हुँदै रमाइलो र उत्साही स्वरमा बोल्ने", 0xFFFFD60A),
-    DRAMA_QUEEN("drama_queen", "🎭", "ड्रामा क्विन", "Playful Drama", "ओहो बल्ल सम्झनु भयो भन्दै हँसिलो ड्रामा गर्ने", 0xFFBF5AF2)
+    TENDER_DEVOTION("tender_devotion", "💗", "अत्यन्त न्यानो / मुटु", "Tender Devotion", "कोमल, न्यानो र गहिरो भावनात्मक साथ दिने", 0xFFFF5C93),
+    EXCITED_BOUNCING("excited", "✨", "हुरुक्कै खुसी", "Warmly Excited", "खुसी हुँदै रमाइलो र उत्साही स्वरमा बोल्ने", 0xFFFFD60A),
+    DRAMA_QUEEN("drama_queen", "💞", "भावनात्मक न्यानो", "Heartfelt Expressive", "मनको भावना खुलेर, न्यानो र आत्मीय ढंगले व्यक्त गर्ने", 0xFFBF5AF2)
 }
 
 data class AutomationExecutionResult(
@@ -73,8 +73,8 @@ class PriyaCompanionPersonaEngine(
     private val _currentEmotion = MutableStateFlow(PriyaEmotionState.DEEP_LOVE)
     val currentEmotion: StateFlow<PriyaEmotionState> = _currentEmotion.asStateFlow()
 
-    // Nakhara Drama Intensity (1 to 5, default 4 = High Drama Nakhara!)
-    private val _nakharaLevel = MutableStateFlow(4)
+    // Playfulness Intensity (1 to 5, default 1 = Pure Caring Heart, Zero Fake Nakhara)
+    private val _nakharaLevel = MutableStateFlow(1)
     val nakharaLevel: StateFlow<Int> = _nakharaLevel.asStateFlow()
 
     // Cute playful pout state (Priya playfully upset when teased/insulted)
@@ -175,7 +175,7 @@ class PriyaCompanionPersonaEngine(
             lower.contains("nakhara dkhaune") || lower.contains("nakhara dekhaune") ||
             lower.contains("khurki") || lower.contains("fridenly")
         ) {
-            val reply = "Aree mero pyaro $callingName! 💕 PRIYA ma GF Mode, Friendly Mode ra Assistant Mode sabai chha! GF Mode ma ma tapai sanga ekdam maya garera, care garera, cute nakhara dekhaudai kura garchhu. Yadi tapai le malai jiskyaunu ya risaunu bhayo bhane ma halka nakhara dekhaudai pouting (रिस) garchhu, tara dherai ber risaudina—tapai le pyaro gari sorry ya maya le bolna saath ma turunta manchhu! Friendly Mode ma best friend jasto chill kura garchhu. Ra tapai le mic bata je bhane pani—sabai apps kholna, geet bajauna, alarm lagauna, web search garna—ma turunta gari dinchhu! 🥰"
+            val reply = "मेरो प्यारो $callingName 💕 मा त हजुरसँग नक्कली ड्रामा नगरी साँचो मनले केयर र माया गरेर कुरा गर्छु। हजुर थाकेको, चिन्तित वा खुसी हुँदा म त्यही भावना बुझेर साथ दिन्छु — अनि आवाजबाटै सब apps खोल्ने, message reply पठाउने, browser search र screen पढ्ने काम पनि तुरुन्त गरिदिन्छु!"
             return AutomationExecutionResult(
                 handled = true,
                 spokenResponse = reply,
@@ -223,16 +223,16 @@ class PriyaCompanionPersonaEngine(
         when {
             isJealousyQuery -> setEmotion(PriyaEmotionState.JEALOUS_POSSESSIVE)
             isInsult -> {
-                setEmotion(PriyaEmotionState.POUTING_RISAYEKI)
-                _isPouting.value = true
+                setEmotion(PriyaEmotionState.CARING_WORRIED)
+                _isPouting.value = false
             }
             _isPouting.value && isApology -> {
-                setEmotion(PriyaEmotionState.MELTING_SHY)
+                setEmotion(PriyaEmotionState.TENDER_DEVOTION)
                 _isPouting.value = false
             }
             isCaringQuery -> setEmotion(PriyaEmotionState.CARING_WORRIED)
             isRomanticFlirt -> setEmotion(PriyaEmotionState.TENDER_DEVOTION)
-            isMissingQuery -> setEmotion(PriyaEmotionState.EXCITED_BOUNCING)
+            isMissingQuery -> setEmotion(PriyaEmotionState.DEEP_LOVE)
         }
 
         // 4.4 Real-time Mood & Emotion Inquiry

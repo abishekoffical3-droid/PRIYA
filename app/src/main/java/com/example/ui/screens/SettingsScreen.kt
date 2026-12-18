@@ -73,6 +73,7 @@ fun SettingsScreen(viewModel: PriyaViewModel) {
     val nakharaLevel by viewModel.nakharaLevel.collectAsState()
     val isPouting by viewModel.isPouting.collectAsState()
     val autoCallAnnouncerEnabled by viewModel.autoCallAnnouncerEnabled.collectAsState()
+    val onlyHumanNeuralVoice by viewModel.onlyHumanNeuralVoice.collectAsState()
 
     // Sub-modal state
     var activeModal by remember { mutableStateOf<String?>(null) } // "voice", "orb", "api", "connectors", "permissions", "privacy"
@@ -282,7 +283,7 @@ fun SettingsScreen(viewModel: PriyaViewModel) {
                                             .background(Color(0xFF2E0824)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(if (isPouting) "😤" else personaMode.icon, fontSize = 20.sp)
+                                        Text(personaMode.icon, fontSize = 20.sp)
                                     }
                                     Column {
                                         Text(
@@ -292,8 +293,8 @@ fun SettingsScreen(viewModel: PriyaViewModel) {
                                             fontSize = 15.sp
                                         )
                                         Text(
-                                            text = if (isPouting) "Priya is pouting (Nakhara)! Apologize sweetly to forgive." else personaMode.description,
-                                            color = if (isPouting) Color(0xFFFF5555) else Color(0xFFFF85A1),
+                                            text = personaMode.description,
+                                            color = Color(0xFFFF85A1),
                                             fontSize = 11.5.sp
                                         )
                                     }
@@ -396,17 +397,17 @@ fun SettingsScreen(viewModel: PriyaViewModel) {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Nakhara Drama Level",
+                                        text = "Warmth & Playfulness Level",
                                         color = Color.White,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 13.5.sp
                                     )
                                     val levelDesc = when (nakharaLevel) {
-                                        1 -> "1/5 शान्त (Calm)"
-                                        2 -> "2/5 हल्का (Mild)"
-                                        3 -> "3/5 मध्यम (Medium)"
-                                        4 -> "4/5 कडा नखरा (High Nakhara)"
-                                        else -> "5/5 महा ड्रामा (Ultra Drama Queen)"
+                                        1 -> "1/5 Pure Caring (Recommended)"
+                                        2 -> "2/5 Soft Warmth"
+                                        3 -> "3/5 Balanced Affection"
+                                        4 -> "4/5 Cheerful Teasing"
+                                        else -> "5/5 Extra Playful"
                                     }
                                     Text(
                                         text = levelDesc,
@@ -558,19 +559,6 @@ fun SettingsScreen(viewModel: PriyaViewModel) {
                         title = "Connectors",
                         subtitle = "Connect PRIYA with apps and AI services",
                         onClick = { activeModal = "connectors" }
-                    )
-                }
-
-                // ==========================================
-                // 5. Permissions Card
-                // ==========================================
-                item {
-                    SettingsItemCard(
-                        icon = Icons.Default.Shield,
-                        iconBgColor = Color(0xFFFF3344),
-                        title = "Permissions",
-                        subtitle = "Manage all required permissions",
-                        onClick = { activeModal = "permissions" }
                     )
                 }
 
@@ -834,6 +822,50 @@ fun SettingsScreen(viewModel: PriyaViewModel) {
                                             checkedTrackColor = Color(0xFF00E676),
                                             uncheckedThumbColor = Color(0xFFFF85B3),
                                             uncheckedTrackColor = Color(0xFF2B1829)
+                                        )
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            // Strictly Only Human Neural Voice Switch (Blocks Robotic Device TTS)
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1224)),
+                                shape = RoundedCornerShape(12.dp),
+                                border = CardDefaults.outlinedCardBorder().copy(
+                                    brush = SolidColor(if (onlyHumanNeuralVoice) Color(0xFFFF2D75) else Color(0xFF262C3E))
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Only Human Neural Voice (No Robot TTS)",
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (onlyHumanNeuralVoice) "Robotic Android TTS fallback is completely disabled."
+                                            else "Allows offline robotic Android TTS fallback if cloud fails.",
+                                            color = TextSecondary,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = onlyHumanNeuralVoice,
+                                        onCheckedChange = { viewModel.toggleOnlyHumanNeuralVoice(it) },
+                                        modifier = Modifier.testTag("only_human_voice_switch"),
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = Color(0xFFFF2D75),
+                                            uncheckedThumbColor = TextTertiary,
+                                            uncheckedTrackColor = CharcoalSurface
                                         )
                                     )
                                 }

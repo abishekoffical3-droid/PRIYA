@@ -46,6 +46,12 @@ fun TriggersScreen(viewModel: PriyaViewModel) {
     val fullChargeVoiceText by viewModel.jarvisBatteryAnnouncer.fullChargeVoiceText.collectAsState()
     val lowBatteryVoiceText by viewModel.jarvisBatteryAnnouncer.lowBatteryVoiceText.collectAsState()
 
+    val pythonScriptOutput by viewModel.pythonScriptOutput.collectAsState()
+    val isPythonRunning by viewModel.isPythonRunning.collectAsState()
+    val pythonPresets = remember { com.example.automation.PythonAutomationEngine.PRESETS }
+    var selectedPresetId by remember { mutableStateOf(pythonPresets.first().id) }
+    var pythonCodeInput by remember { mutableStateOf(pythonPresets.first().script) }
+
     var triggersEnabled by remember { mutableStateOf(true) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingTriggerType by remember { mutableStateOf<String?>(null) }
@@ -77,7 +83,7 @@ fun TriggersScreen(viewModel: PriyaViewModel) {
                 ) {
                     IconButton(
                         onClick = { viewModel.navigateTo(PriyaScreen.HOME) },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.testTag("triggers_back_button")
                     ) {
                         Icon(
                             Icons.Default.ArrowBack,
@@ -188,6 +194,154 @@ fun TriggersScreen(viewModel: PriyaViewModel) {
                                     uncheckedTrackColor = CharcoalSurface
                                 )
                             )
+                        }
+                    }
+                }
+
+                // ==========================================
+                // SECTION: Python 3 Automation Engine Runner
+                // ==========================================
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1713)),
+                        shape = RoundedCornerShape(20.dp),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = SolidColor(Color(0xFF1E5E38))
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("python_automation_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF143822)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Code,
+                                            contentDescription = "Python 3 Engine",
+                                            tint = NeonGreen,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = "🐍 Python 3 Phone Automation",
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Run Python scripts controlling apps, browser & notifications",
+                                            color = TextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+
+                            androidx.compose.foundation.lazy.LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(pythonPresets.size) { idx ->
+                                    val preset = pythonPresets[idx]
+                                    val isSel = selectedPresetId == preset.id
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isSel) Color(0xFF1B4D2E) else Color(0xFF141C18))
+                                            .border(1.dp, if (isSel) NeonGreen else Color(0xFF283A30), RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                selectedPresetId = preset.id
+                                                pythonCodeInput = preset.script
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = preset.title,
+                                            color = if (isSel) NeonGreen else TextSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = pythonCodeInput,
+                                onValueChange = { pythonCodeInput = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 110.dp, max = 200.dp)
+                                    .testTag("python_script_input"),
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    color = Color(0xFFE0FFE8),
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = NeonGreen,
+                                    unfocusedBorderColor = Color(0xFF2A4435),
+                                    focusedContainerColor = Color(0xFF090E0B),
+                                    unfocusedContainerColor = Color(0xFF090E0B)
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+
+                            Button(
+                                onClick = { viewModel.runPythonAutomationScript(pythonCodeInput) },
+                                enabled = !isPythonRunning && pythonCodeInput.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF145C2E)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("run_python_script_button")
+                            ) {
+                                if (isPythonRunning) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("RUNNING PYTHON...", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("RUN PYTHON SCRIPT", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                }
+                            }
+
+                            pythonScriptOutput?.let { out ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF080B0E))
+                                        .border(1.dp, Color(0xFF24333F), RoundedCornerShape(10.dp))
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = out,
+                                        color = Color(0xFFA7F3D0),
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        lineHeight = 16.sp
+                                    )
+                                }
+                            }
                         }
                     }
                 }

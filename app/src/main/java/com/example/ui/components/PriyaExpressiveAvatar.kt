@@ -390,7 +390,7 @@ fun PriyaExpressiveAvatar(
             Text(
                 text = when {
                     isSpeaking -> "SPEAKING • LIP-SYNC"
-                    isPouting -> "CUTE POUT • NAKHARA"
+                    isPouting -> "CARING HEART • SENSITIVE"
                     isListening -> "LISTENING • ${emotionState.labelEn.uppercase()}"
                     else -> emotionState.labelEn.uppercase()
                 },

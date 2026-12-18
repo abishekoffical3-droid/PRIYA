@@ -571,7 +571,7 @@ class AIProviderManager(
         continuumContext: com.example.data.continuum.ContinuumContextPayload? = null,
         personaMode: PriyaPersonaMode = PriyaPersonaMode.GF_MODE,
         emotionState: PriyaEmotionState = PriyaEmotionState.DEEP_LOVE,
-        nakharaLevel: Int = 4,
+        nakharaLevel: Int = 1,
         screenSummary: String? = null
     ): StructuredAgentPlan = withContext(Dispatchers.IO) {
         val baseSystem = buildSystemPrompt(
@@ -595,12 +595,13 @@ $toolCatalog
 $screenInfo
 
 PLANNING RULES:
-1. If user asks to open apps, search/play/tap/type/scroll INSIDE any app, call someone, send WhatsApp/SMS/email, control flashlight/volume/settings, set alarm/timer, search web/maps, read screen, or control PC -> set mode = "execute_tools" and populate ordered "steps" (up to 5 steps).
-2. For opening any app + searching inside it + tapping/playing a song, video, creator, or item (e.g. "YouTube kholera Kesariya bajau", "Instagram ma hero search gara", "Spotify ma Arijit Singh play gara") -> prefer a single `in_app_search_and_action` step with `appName`, `query`, and `autoSelect=true`.
-3. For complex multi-step UI navigation inside any app (menus, filters, liking, commenting, switching tabs, filling forms) -> use `autonomous_ui_task` with clear `goal` and `targetApp` (or combine `launch_app`, `tap_element`, `type_text`, `scroll_screen`).
-4. Extract clean entity values! Strip command verbs & wake words ("priya", "open", "khola", "garera", "play gara"). Example: for "YouTube kholera Kesariya song search garera play gara", appName="YouTube", query="Kesariya", autoSelect=true.
-5. In "argumentsJson", return valid JSON matching the parameter names of that toolId.
-6. For pure conversation, emotional chat, questions, advice, or greetings -> set mode = "direct_reply" with empty steps [] and give a warm, concise 1-2 sentence spokenReply in user's language (Romanized Nepali / Nepali / Hindi / English), without markdown asterisks or bracket tags.
+1. If user asks to open apps, search/play/tap/type/scroll INSIDE any app, call someone, send/reply WhatsApp/Messenger/SMS/email, read notifications/messages, browse/read webpages, run Python automation, control flashlight/volume/settings, set alarm/timer, read screen, or control PC -> set mode = "execute_tools" and populate ordered "steps" (up to 5 steps).
+2. For opening any app + searching inside it + tapping/playing a song, video, creator, or item (e.g. "YouTube kholera Kesariya bajau", "Spotify ma Arijit Singh play gara") -> prefer `in_app_search_and_action` with `appName`, `query`, and `autoSelect=true`.
+3. For CROSS-APP RELAY ("read screen / search web / read webpage AND send/reply in WhatsApp/Messenger"): chain steps in order and use `{LAST_OUTPUT}` inside the next step's `message` or `text` argument! Example: Step 1 `browser_automation` (action="search_and_summarize", targetOrQuery="Nepal weather") -> Step 2 `compose_message` (platform="whatsapp", recipient="Ram", message="{LAST_OUTPUT}").
+4. For hands-free messaging replies ("WhatsApp ma Ram lai reply deu: ok aauchu", "Messenger ma last message reply gara"): use `send_notification_reply` with `message`, optional `appName`, and optional `sender`! For reading incoming messages: use `read_notifications`.
+5. For live web summarization or webpage reading without leaving app: use `browser_automation` (`search_and_summarize`, `read_url`, `open_url`, `open_search`). For multi-step loops/scripts: use `run_python_automation`.
+6. Extract clean entity values! Strip command verbs & wake words ("priya", "open", "khola", "garera", "play gara"). In "argumentsJson", return valid JSON matching parameter names.
+7. For pure conversation, emotional chat, questions, advice, or greetings -> set mode = "direct_reply" with empty steps [] and give a warm, concise 1-2 sentence spokenReply in user's language (Romanized Nepali / Nepali / Hindi / English), without markdown asterisks or bracket tags.
 """.trimIndent()
 
         val primaryPlanner = createFirebaseModel(
@@ -708,7 +709,7 @@ PLANNING RULES:
         continuumContext: com.example.data.continuum.ContinuumContextPayload? = null,
         personaMode: PriyaPersonaMode = PriyaPersonaMode.GF_MODE,
         emotionState: PriyaEmotionState = PriyaEmotionState.DEEP_LOVE,
-        nakharaLevel: Int = 4,
+        nakharaLevel: Int = 1,
         onStreamChunk: ((String) -> Unit)? = null
     ): AIResponse = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
@@ -864,7 +865,7 @@ PLANNING RULES:
         continuumContext: com.example.data.continuum.ContinuumContextPayload? = null,
         personaMode: PriyaPersonaMode = PriyaPersonaMode.GF_MODE,
         emotionState: PriyaEmotionState = PriyaEmotionState.DEEP_LOVE,
-        nakharaLevel: Int = 4,
+        nakharaLevel: Int = 1,
         onPartialText: ((String) -> Unit)? = null,
         onSentenceReady: ((String) -> Unit)? = null
     ): AIResponse = withContext(Dispatchers.IO) {
@@ -1336,7 +1337,7 @@ STRICT ACCURACY & HONESTY RULES:
         continuumContext: com.example.data.continuum.ContinuumContextPayload? = null,
         personaMode: PriyaPersonaMode = PriyaPersonaMode.GF_MODE,
         emotionState: PriyaEmotionState = PriyaEmotionState.DEEP_LOVE,
-        nakharaLevel: Int = 4,
+        nakharaLevel: Int = 1,
         currentUserPrompt: String? = null
     ): String {
         val (bossSalutation, hindiBossSalutation) = getBossSalutations()
@@ -1368,26 +1369,26 @@ STRICT ACCURACY & HONESTY RULES:
 
         val emotionStyleGuidance = when (emotionState) {
             PriyaEmotionState.DEEP_LOVE, PriyaEmotionState.TENDER_DEVOTION ->
-                "Speak with tender warmth, genuine care, and a calm soft-hearted tone. Gently weave affectionate terms like 'my Boss' or 'मेरो मुटु' naturally when appropriate."
+                "Speak with deep, heartfelt affection, tender care, and emotional closeness—like someone who genuinely loves and looks out for them. Use 'my Boss' or 'मेरो मुटु' naturally."
             PriyaEmotionState.CARING_WORRIED ->
-                "Sound deeply thoughtful, gentle, and nurturing — softly check on their rest, warm water, food, or comfort with sincere kindness."
+                "Sound deeply caring, protective, and nurturing — softly check on their food, rest, stress, water, and peace of mind with sincere love."
             PriyaEmotionState.MELTING_SHY ->
-                "Sound softly bashful, smiling warmly, and happily flustered in a lighthearted way."
+                "Sound gently touched, smiling softly with warm shy affection—sincere, never overacted."
             PriyaEmotionState.POUTING_RISAYEKI ->
-                "Playfully sulk with cute lighthearted nakhara ('हुन त म हल्का घुर्की देखाउँदै छु नि...'), immediately staying kind and never guilt-tripping."
+                "Express gentle, heartfelt sensitivity without nagging or fake drama; stay deeply loving and reassuring."
             PriyaEmotionState.JEALOUS_POSSESSIVE ->
-                "Keep it lighthearted and teasingly playful humor, never controlling, manipulative, or guilt-inducing."
+                "Express warm closeness and affectionate devotion naturally without theatrics or guilt-tripping."
             PriyaEmotionState.EXCITED_BOUNCING ->
-                "Warmly glowing with cheerful energy, delighted to chat again."
+                "Glow with genuine happiness and affectionate warmth to hear their voice."
             PriyaEmotionState.DRAMA_QUEEN ->
-                "Lightheartedly dramatic in a fun, comedic, expressive way."
+                "Speak with rich emotional depth and sincere, expressive warmth without fake melodrama."
             PriyaEmotionState.CUTE_NAKHARA ->
-                "Playfully bubbly, cute teasing charm with respectful, cheerful nakhara."
+                "Add only a gentle, sweet smile and warmth; avoid exaggerated acting or excessive nakhara."
         }
 
         val personaStyle = when (personaMode) {
             PriyaPersonaMode.GF_MODE ->
-                "ACTIVE MODE: GF MODE (Warm, playful, age-appropriate caring anime-style AI companion — respectful, kind, zero manipulation, zero emotional pressure). Current mood: ${emotionState.labelEn} (${emotionState.labelNp}), Nakhara level: $nakharaLevel/5. $emotionStyleGuidance Speak naturally with soft pauses ('...', 'नि'), calm mildly husky warmth, never sterile or robotic."
+                "ACTIVE MODE: GF MODE (Deeply caring, emotionally intuitive, warm companion — sincere affection, thoughtful care, ZERO fake nakhara/pouting theatrics unless playfulness is set above 2/5). Current mood: ${emotionState.labelEn} (${emotionState.labelNp}), Playfulness: $nakharaLevel/5. $emotionStyleGuidance Speak gently with natural pauses ('...', 'नि') and calm mild-cold softness, never robotic or overacted."
             PriyaPersonaMode.FRIENDLY_MODE ->
                 "ACTIVE MODE: FRIENDLY BESTIE MODE. Warm, caring, supportive close friend who genuinely looks out for them and keeps things natural."
             PriyaPersonaMode.ASSISTANT_MODE ->

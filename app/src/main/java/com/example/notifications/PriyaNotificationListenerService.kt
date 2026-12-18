@@ -163,6 +163,47 @@ class PriyaNotificationListenerService : NotificationListenerService() {
             }
         }
 
+        fun findMatchingNotification(
+            appFilter: String? = null,
+            senderFilter: String? = null
+        ): IncomingNotification? {
+            val pool = _recentNotifications.value.ifEmpty {
+                listOfNotNull(_latestNotification.value)
+            }
+            if (pool.isEmpty()) return null
+            val cleanApp = appFilter?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            val cleanSender = senderFilter?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+
+            return pool.firstOrNull { n ->
+                val appMatch = cleanApp == null ||
+                    n.appName.lowercase().contains(cleanApp) ||
+                    n.packageName.lowercase().contains(cleanApp)
+                val senderMatch = cleanSender == null ||
+                    n.sender.lowercase().contains(cleanSender) ||
+                    n.text.lowercase().contains(cleanSender)
+                appMatch && senderMatch && n.replyPendingIntent != null && n.remoteInput != null
+            } ?: pool.firstOrNull { n ->
+                val appMatch = cleanApp == null || n.appName.lowercase().contains(cleanApp) || n.packageName.lowercase().contains(cleanApp)
+                val senderMatch = cleanSender == null || n.sender.lowercase().contains(cleanSender)
+                appMatch && senderMatch
+            }
+        }
+
+        fun getRecentNotificationsSummary(appFilter: String? = null, limit: Int = 4): String {
+            val pool = _recentNotifications.value.ifEmpty { listOfNotNull(_latestNotification.value) }
+            val cleanApp = appFilter?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            val filtered = if (cleanApp != null) {
+                pool.filter { it.appName.lowercase().contains(cleanApp) || it.packageName.lowercase().contains(cleanApp) }
+            } else pool
+
+            if (filtered.isEmpty()) {
+                return if (cleanApp != null) "No recent messages found for $appFilter." else "No new unread notifications right now."
+            }
+            return filtered.take(limit).joinToString(" • ") { n ->
+                "${n.appName} (${n.sender}): ${n.text.take(90)}"
+            }
+        }
+
         fun clearLatest() {
             _latestNotification.value = null
         }

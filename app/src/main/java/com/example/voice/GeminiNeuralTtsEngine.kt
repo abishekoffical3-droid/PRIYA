@@ -27,7 +27,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +37,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -341,7 +342,11 @@ class GeminiNeuralTtsEngine(
 
                 if (sessionId == sessionIdGenerator.get()) {
                     mainHandler.post {
-                        onDone?.invoke()
+                        if (startedNotified) {
+                            onDone?.invoke()
+                        } else {
+                            onError?.invoke("No audio stream produced")
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -355,7 +360,13 @@ class GeminiNeuralTtsEngine(
                 Log.w(TAG, "Streaming TTS session error: ${e.message}", e)
                 if (sessionId == sessionIdGenerator.get()) {
                     mainHandler.post {
-                        onError?.invoke(e.localizedMessage ?: "Streaming TTS failed")
+                        // CRITICAL: Never invoke onError once human audio has already played,
+                        // otherwise fallback TTS replays the entire buffer in robotic voice!
+                        if (startedNotified) {
+                            onDone?.invoke()
+                        } else {
+                            onError?.invoke(e.localizedMessage ?: "Streaming TTS failed")
+                        }
                     }
                 }
             } finally {
@@ -505,34 +516,62 @@ class GeminiNeuralTtsEngine(
             val model = createTtsModel(modelName, voiceName)
             val speechPrompt = content { text(buildPromptForModel(modelName, shapedText, profile)) }
             var producedAnyAudio = false
+            val lastActivityMs = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+            val isWritingAudio = java.util.concurrent.atomic.AtomicBoolean(false)
+            val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+            var attemptJob: Job? = null
+            val watchdogJob = scope.launch {
+                while (true) {
+                    kotlinx.coroutines.delay(500L)
+                    if (sessionId != sessionIdGenerator.get()) break
+                    if (!isWritingAudio.get() && System.currentTimeMillis() - lastActivityMs.get() > timeoutMs) {
+                        timedOut.set(true)
+                        attemptJob?.cancel()
+                        break
+                    }
+                }
+            }
             try {
-                val result = withTimeout(timeoutMs) {
-                    executePcmIntoTrack(
-                        model = model,
-                        prompt = speechPrompt,
-                        sessionId = sessionId,
-                        ensureTrack = ensureTrack,
-                        onFirstAudioChunk = {
-                            producedAnyAudio = true
-                            onFirstAudioChunk()
-                        }
-                    )
+                val result = coroutineScope {
+                    val deferred = async {
+                        executePcmIntoTrack(
+                            model = model,
+                            prompt = speechPrompt,
+                            sessionId = sessionId,
+                            ensureTrack = ensureTrack,
+                            onChunkActivity = { writing ->
+                                lastActivityMs.set(System.currentTimeMillis())
+                                isWritingAudio.set(writing)
+                            },
+                            onFirstAudioChunk = {
+                                producedAnyAudio = true
+                                onFirstAudioChunk()
+                            }
+                        )
+                    }
+                    attemptJob = deferred
+                    deferred.await()
                 }
                 if (result.first.isNotEmpty()) {
                     verifiedWorkingModel = modelName
                     return result
                 }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                Log.w(TAG, "Streaming TTS model $modelName timed out after ${timeoutMs}ms; trying next", e)
-                if (producedAnyAudio) throw e
             } catch (e: CancellationException) {
-                throw e
+                if (timedOut.get() && sessionId == sessionIdGenerator.get()) {
+                    currentCoroutineContext().ensureActive()
+                    lastError = java.util.concurrent.TimeoutException("Gemini TTS stream inactivity timeout")
+                    Log.w(TAG, "Streaming TTS model $modelName timed out after ${timeoutMs}ms; trying next")
+                    if (producedAnyAudio) return Pair(ByteArray(0), DEFAULT_SAMPLE_RATE_HZ)
+                } else {
+                    throw e
+                }
             } catch (e: Exception) {
-                if (isFatalAuthOrCancel(e) || producedAnyAudio) throw e
+                if (isFatalAuthOrCancel(e)) throw e
+                if (producedAnyAudio) return Pair(ByteArray(0), DEFAULT_SAMPLE_RATE_HZ)
                 lastError = e
                 Log.w(TAG, "Streaming TTS model $modelName failed (${e.message}); trying next")
+            } finally {
+                watchdogJob.cancel()
             }
         }
         throw lastError ?: IllegalStateException("All Gemini TTS models unavailable")
@@ -543,6 +582,7 @@ class GeminiNeuralTtsEngine(
         prompt: com.google.firebase.ai.type.Content,
         sessionId: Int,
         ensureTrack: (Int) -> AudioTrack,
+        onChunkActivity: (Boolean) -> Unit = {},
         onFirstAudioChunk: () -> Unit
     ): Pair<ByteArray, Int> {
         val pcmAccumulator = ByteArrayOutputStream()
@@ -554,6 +594,7 @@ class GeminiNeuralTtsEngine(
             if (sessionId != sessionIdGenerator.get()) {
                 throw CancellationException("TTS session superseded")
             }
+            onChunkActivity(false)
             val parts = chunk.candidates.firstOrNull()?.content?.parts.orEmpty()
             for (part in parts) {
                 if (part is InlineDataPart) {
@@ -573,7 +614,12 @@ class GeminiNeuralTtsEngine(
                     leftoverByte = nextLeftover
                     if (alignedPcm.isNotEmpty()) {
                         pcmAccumulator.write(alignedPcm)
-                        writePcmInChunks(track, alignedPcm, sessionId)
+                        onChunkActivity(true)
+                        try {
+                            writePcmInChunks(track, alignedPcm, sessionId)
+                        } finally {
+                            onChunkActivity(false)
+                        }
                     }
                 }
             }
@@ -628,33 +674,61 @@ class GeminiNeuralTtsEngine(
             val model = createTtsModel(modelName, voiceName)
             val speechPrompt = content { text(buildPromptForModel(modelName, shapedText, profile)) }
             var producedAnyAudio = false
+            val lastActivityMs = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+            val isWritingAudio = java.util.concurrent.atomic.AtomicBoolean(false)
+            val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+            var attemptJob: Job? = null
+            val watchdogJob = scope.launch {
+                while (true) {
+                    kotlinx.coroutines.delay(500L)
+                    if (sessionId != sessionIdGenerator.get()) break
+                    if (!isWritingAudio.get() && System.currentTimeMillis() - lastActivityMs.get() > timeoutMs) {
+                        timedOut.set(true)
+                        attemptJob?.cancel()
+                        break
+                    }
+                }
+            }
             try {
-                val res = withTimeout(timeoutMs) {
-                    executePcmStream(
-                        model = model,
-                        prompt = speechPrompt,
-                        sessionId = sessionId,
-                        onStart = {
-                            producedAnyAudio = true
-                            onStart?.invoke()
-                        }
-                    )
+                val res = coroutineScope {
+                    val deferred = async {
+                        executePcmStream(
+                            model = model,
+                            prompt = speechPrompt,
+                            sessionId = sessionId,
+                            onChunkActivity = { writing ->
+                                lastActivityMs.set(System.currentTimeMillis())
+                                isWritingAudio.set(writing)
+                            },
+                            onStart = {
+                                producedAnyAudio = true
+                                onStart?.invoke()
+                            }
+                        )
+                    }
+                    attemptJob = deferred
+                    deferred.await()
                 }
                 if (res.first.isNotEmpty()) {
                     verifiedWorkingModel = modelName
                     return res
                 }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                Log.w(TAG, "$modelName TTS timed out; trying next model", e)
-                if (producedAnyAudio) throw e
             } catch (e: CancellationException) {
-                throw e
+                if (timedOut.get() && sessionId == sessionIdGenerator.get()) {
+                    currentCoroutineContext().ensureActive()
+                    lastError = java.util.concurrent.TimeoutException("Gemini TTS stream inactivity timeout")
+                    Log.w(TAG, "$modelName TTS timed out; trying next model")
+                    if (producedAnyAudio) return Pair(ByteArray(0), DEFAULT_SAMPLE_RATE_HZ)
+                } else {
+                    throw e
+                }
             } catch (e: Exception) {
-                if (isFatalAuthOrCancel(e) || producedAnyAudio) throw e
+                if (isFatalAuthOrCancel(e)) throw e
+                if (producedAnyAudio) return Pair(ByteArray(0), DEFAULT_SAMPLE_RATE_HZ)
                 lastError = e
                 Log.w(TAG, "$modelName TTS failed (${e.message}); trying next model")
+            } finally {
+                watchdogJob.cancel()
             }
         }
         throw lastError ?: IllegalStateException("All Gemini TTS models unavailable")
@@ -664,6 +738,7 @@ class GeminiNeuralTtsEngine(
         model: GenerativeModel,
         prompt: com.google.firebase.ai.type.Content,
         sessionId: Int,
+        onChunkActivity: (Boolean) -> Unit = {},
         onStart: (() -> Unit)?
     ): Pair<ByteArray, Int> {
         val pcmAccumulator = ByteArrayOutputStream()
@@ -677,6 +752,7 @@ class GeminiNeuralTtsEngine(
                 if (sessionId != sessionIdGenerator.get()) {
                     throw CancellationException("TTS session superseded")
                 }
+                onChunkActivity(false)
 
                 val parts = chunk.candidates.firstOrNull()?.content?.parts.orEmpty()
                 for (part in parts) {
@@ -704,7 +780,14 @@ class GeminiNeuralTtsEngine(
                         leftoverByte = nextLeftover
                         if (alignedPcm.isNotEmpty()) {
                             pcmAccumulator.write(alignedPcm)
-                            track?.let { writePcmInChunks(it, alignedPcm, sessionId) }
+                            track?.let {
+                                onChunkActivity(true)
+                                try {
+                                    writePcmInChunks(it, alignedPcm, sessionId)
+                                } finally {
+                                    onChunkActivity(false)
+                                }
+                            }
                         }
                     }
                 }

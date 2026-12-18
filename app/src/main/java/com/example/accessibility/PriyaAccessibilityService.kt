@@ -74,21 +74,41 @@ class PriyaAccessibilityService : AccessibilityService() {
         val isServiceRunning: Boolean
             get() = instance != null
 
+        private fun collectCandidateRoots(service: AccessibilityService, excludePackage: String? = null): List<AccessibilityNodeInfo> {
+            val roots = mutableListOf<AccessibilityNodeInfo>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                val sortedWindows = service.windows.sortedWith(
+                    compareByDescending<android.view.accessibility.AccessibilityWindowInfo> { it.isActive }
+                        .thenByDescending { it.isFocused }
+                        .thenBy { if (it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) 0 else 1 }
+                )
+                for (w in sortedWindows) {
+                    val r = w.root ?: continue
+                    val pkg = r.packageName?.toString().orEmpty()
+                    if (excludePackage != null && pkg == excludePackage) continue
+                    if (roots.none { it == r }) roots.add(r)
+                }
+            }
+            service.rootInActiveWindow?.let { activeRoot ->
+                val pkg = activeRoot.packageName?.toString().orEmpty()
+                if ((excludePackage == null || pkg != excludePackage) && roots.none { it == activeRoot }) {
+                    roots.add(0, activeRoot)
+                }
+            }
+            if (roots.isEmpty()) {
+                service.rootInActiveWindow?.let { roots.add(it) }
+            }
+            return roots
+        }
+
         /**
          * Reads all text content, headings, editable fields, and clickable controls from active windows.
          * Explicitly reports why a screen cannot be inspected when blocked or unreadable.
          */
         fun readCurrentScreen(): String {
             val service = instance ?: return "Accessibility Service is not active. Please enable PRIYA AI in Settings > Accessibility."
-
-            var root = service.rootInActiveWindow
-            if (root == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                val appWindow = service.windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
-                    ?: service.windows.firstOrNull()
-                root = appWindow?.root
-            }
-
-            if (root == null) {
+            val roots = collectCandidateRoots(service)
+            if (roots.isEmpty()) {
                 return "Screen content is currently inaccessible (no active window found or protected secure window)."
             }
 
@@ -129,7 +149,7 @@ class PriyaAccessibilityService : AccessibilityService() {
                 }
             }
 
-            traverse(root)
+            roots.forEach { traverse(it) }
 
             if (elements.isEmpty()) {
                 return if (unlabeledClickables > 0) {
@@ -139,7 +159,7 @@ class PriyaAccessibilityService : AccessibilityService() {
                 }
             }
 
-            val pkg = root.packageName?.toString().orEmpty()
+            val pkg = roots.firstOrNull()?.packageName?.toString().orEmpty()
             val title = _activeWindowTitle.value
             if (pkg.isNotBlank() || title.isNotBlank()) {
                 stringBuilder.append("Screen ($pkg${if (title.isNotBlank()) " • $title" else ""}):\n")
@@ -161,11 +181,8 @@ class PriyaAccessibilityService : AccessibilityService() {
          */
         fun clickElementByText(query: String): Boolean {
             val service = instance ?: return false
-            var root = service.rootInActiveWindow
-            if (root == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                root = service.windows.firstOrNull()?.root
-            }
-            if (root == null) return false
+            val roots = collectCandidateRoots(service)
+            if (roots.isEmpty()) return false
 
             val lowerQuery = query.lowercase().trim()
             if (lowerQuery.isBlank()) return false
@@ -194,7 +211,7 @@ class PriyaAccessibilityService : AccessibilityService() {
                 }
             }
 
-            collect(root)
+            roots.forEach { collect(it) }
 
             for (node in exactCandidates + partialCandidates) {
                 var target: AccessibilityNodeInfo? = node
@@ -219,11 +236,8 @@ class PriyaAccessibilityService : AccessibilityService() {
          */
         fun typeTextInFocusedOrEditable(text: String): Boolean {
             val service = instance ?: return false
-            var root = service.rootInActiveWindow
-            if (root == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                root = service.windows.firstOrNull()?.root
-            }
-            if (root == null) return false
+            val roots = collectCandidateRoots(service)
+            if (roots.isEmpty()) return false
 
             var typed = false
 
@@ -246,9 +260,12 @@ class PriyaAccessibilityService : AccessibilityService() {
                 return false
             }
 
-            // Try focused editable first, then any editable
-            if (!findAndType(root, requireFocused = true)) {
-                findAndType(root, requireFocused = false)
+            // Try focused editable first across all active windows, then any editable
+            for (r in roots) {
+                if (findAndType(r, requireFocused = true)) return true
+            }
+            for (r in roots) {
+                if (findAndType(r, requireFocused = false)) return true
             }
             return typed
         }
@@ -281,11 +298,8 @@ class PriyaAccessibilityService : AccessibilityService() {
          */
         fun typeAndSendReply(replyText: String): Boolean {
             val service = instance ?: return false
-            var root = service.rootInActiveWindow
-            if (root == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                root = service.windows.firstOrNull()?.root
-            }
-            if (root == null) return false
+            val roots = collectCandidateRoots(service)
+            if (roots.isEmpty()) return false
 
             val typed = typeTextInFocusedOrEditable(replyText)
             if (!typed) return false
@@ -295,7 +309,7 @@ class PriyaAccessibilityService : AccessibilityService() {
                 Thread.sleep(400)
             } catch (_: Exception) {}
 
-            var newRoot = service.rootInActiveWindow ?: root
+            val updatedRoots = collectCandidateRoots(service).ifEmpty { roots }
             val sendIdentifiers = listOf("send", "send message", "पठाउनुहोस्", "पठाउ", "bhejo", "bheje", "submit", "post")
 
             var sent = false
@@ -326,7 +340,7 @@ class PriyaAccessibilityService : AccessibilityService() {
                 return false
             }
 
-            findAndClickSend(newRoot)
+            updatedRoots.forEach { if (!sent) findAndClickSend(it) }
 
             if (!sent) {
                 sent = clickElementByText("send") || clickElementByText("पठाउनुहोस्") || clickElementByText("पठाउ")
@@ -359,11 +373,7 @@ class PriyaAccessibilityService : AccessibilityService() {
 
             var scrolled = false
             fun findAndScroll(node: AccessibilityNodeInfo?): Boolean {
-                if (node == null) return false
-                if (scrolled) {
-                    node.recycle()
-                    return true
-                }
+                if (node == null || scrolled) return false
 
                 if (node.isScrollable) {
                     val action = if (forward) {
@@ -372,19 +382,12 @@ class PriyaAccessibilityService : AccessibilityService() {
                         AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                     }
                     scrolled = node.performAction(action)
-                    if (scrolled) {
-                        node.recycle()
-                        return true
-                    }
+                    if (scrolled) return true
                 }
 
                 for (i in 0 until node.childCount) {
-                    if (findAndScroll(node.getChild(i))) {
-                        node.recycle()
-                        return true
-                    }
+                    if (findAndScroll(node.getChild(i))) return true
                 }
-                node.recycle()
                 return false
             }
 

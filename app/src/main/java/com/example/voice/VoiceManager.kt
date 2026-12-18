@@ -138,7 +138,26 @@ class VoiceManager(
     private val _isContinuousMode = MutableStateFlow(true)
     val isContinuousMode: StateFlow<Boolean> = _isContinuousMode.asStateFlow()
 
-    private val _statusMessage = MutableStateFlow("Tap mic to start persistent voice")
+    /**
+     * When true (default), PRIYA strictly uses Human Neural Voice (Gemini / ElevenLabs) and never
+     * falls back into robotic Android device TTS during conversations.
+     */
+    private val _onlyHumanNeuralVoice = MutableStateFlow(
+        secureStorage?.getString("priya_only_human_neural_voice", "true") != "false"
+    )
+    val onlyHumanNeuralVoice: StateFlow<Boolean> = _onlyHumanNeuralVoice.asStateFlow()
+
+    /** Call-System controls: Mic mute (pauses capture without ending call), Speaker mute, Call timer */
+    private val _isMicMuted = MutableStateFlow(false)
+    val isMicMuted: StateFlow<Boolean> = _isMicMuted.asStateFlow()
+
+    private val _isOutputMuted = MutableStateFlow(false)
+    val isOutputMuted: StateFlow<Boolean> = _isOutputMuted.asStateFlow()
+
+    private val _callDurationSeconds = MutableStateFlow(0L)
+    val callDurationSeconds: StateFlow<Long> = _callDurationSeconds.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow("Tap Call to talk with PRIYA")
     val statusMessage: StateFlow<String> = _statusMessage.asStateFlow()
 
     private val _liveTranscription = MutableStateFlow("")
@@ -151,11 +170,58 @@ class VoiceManager(
     private var isExplicitlyStopped = true
     private var consecutiveErrorCount = 0
     private var isStreamingSpeechActive = false
+    private var hasStreamedAudioInSession = false
     private var streamingFallbackBuffer = StringBuilder()
     private var bargeInMonitorJob: Job? = null
+    private var callTimerJob: Job? = null
+    private var lastDispatchedTranscript: String = ""
+    private var lastDispatchedAtMs: Long = 0L
 
     fun setVoiceState(state: VoiceState) {
         _voiceState.value = state
+    }
+
+    fun setOnlyHumanNeuralVoice(enabled: Boolean) {
+        _onlyHumanNeuralVoice.value = enabled
+        secureStorage?.saveString("priya_only_human_neural_voice", enabled.toString())
+    }
+
+    fun setMicMuted(muted: Boolean) {
+        _isMicMuted.value = muted
+        if (muted) {
+            pauseRecognizerForPlayback()
+            _statusMessage.value = "Mic Muted • Unmute to speak"
+        } else if (_isMicSessionActive.value && !isExplicitlyStopped && !_isSpeaking.value) {
+            _statusMessage.value = "Live Call Active • म सुन्दै छु, बोल्नुहोस्..."
+            resumeListeningSafely(60L)
+        }
+    }
+
+    fun setOutputMuted(muted: Boolean) {
+        _isOutputMuted.value = muted
+        if (muted) {
+            stopSpeaking(preserveMicSession = true)
+            _statusMessage.value = "Speaker Muted • Text replies still appear"
+        }
+    }
+
+    private fun startCallTimer() {
+        callTimerJob?.cancel()
+        _callDurationSeconds.value = 0L
+        callTimerJob = voiceScope.launch {
+            while (_isMicSessionActive.value) {
+                kotlinx.coroutines.delay(1000L)
+                if (_isMicSessionActive.value) {
+                    _callDurationSeconds.value = _callDurationSeconds.value + 1L
+                }
+            }
+        }
+    }
+
+    private fun stopCallTimer() {
+        callTimerJob?.cancel()
+        callTimerJob = null
+        _callDurationSeconds.value = 0L
     }
 
     override fun onInit(status: Int) {}
@@ -186,6 +252,7 @@ class VoiceManager(
     private fun shouldAutoResumeListening(): Boolean {
         return _isMicSessionActive.value &&
             !isExplicitlyStopped &&
+            !_isMicMuted.value &&
             !_isSpeaking.value &&
             _isContinuousMode.value &&
             hasRecordAudioPermission()
@@ -199,19 +266,14 @@ class VoiceManager(
 
     /**
      * Begins an ultra-low-latency streaming speech response where completed sentences play
-     * immediately through Gemini 3.8 Flash-Lite TTS while remaining sentences are still generating.
+     * immediately through Human Neural Voice while remaining sentences are still generating.
+     * Strictly guarantees ONE clean human voice reply (never overlaps or replays in robotic TTS).
      */
     fun beginStreamingSpeechResponse(onDone: (() -> Unit)? = null) {
         stopSpeaking(preserveMicSession = true)
         pauseRecognizerForPlayback()
         streamingFallbackBuffer.clear()
-        _voiceState.value = VoiceState.PRIYA_SPEAKING
-        _isSpeaking.value = true
-
-        val profile = _selectedVoiceProfile.value
-        val emotion = currentEmotionProvider?.invoke() ?: com.example.agent.PriyaEmotionState.DEEP_LOVE
-        val persona = currentPersonaProvider?.invoke() ?: com.example.agent.PriyaPersonaMode.GF_MODE
-        geminiNeuralEngine.setEmotionalContext(emotion, persona)
+        hasStreamedAudioInSession = false
 
         val handleComplete = {
             isStreamingSpeechActive = false
@@ -228,6 +290,20 @@ class VoiceManager(
             }
         }
 
+        if (_isOutputMuted.value) {
+            isStreamingSpeechActive = false
+            handleComplete()
+            return
+        }
+
+        _voiceState.value = VoiceState.PRIYA_SPEAKING
+        _isSpeaking.value = true
+
+        val profile = _selectedVoiceProfile.value
+        val emotion = currentEmotionProvider?.invoke() ?: com.example.agent.PriyaEmotionState.DEEP_LOVE
+        val persona = currentPersonaProvider?.invoke() ?: com.example.agent.PriyaPersonaMode.GF_MODE
+        geminiNeuralEngine.setEmotionalContext(emotion, persona)
+
         if (neuralEngine.isAvailable) {
             // ElevenLabs doesn't expose chunked PCM channel; buffer sentences then speak via ElevenLabs cleanly
             isStreamingSpeechActive = true
@@ -238,6 +314,7 @@ class VoiceManager(
                 profile = profile,
                 speed = _speechRate.value,
                 onStart = {
+                    hasStreamedAudioInSession = true
                     _isSpeaking.value = true
                     _voiceState.value = VoiceState.PRIYA_SPEAKING
                 },
@@ -245,9 +322,10 @@ class VoiceManager(
                     handleComplete()
                 },
                 onError = { err ->
-                    Log.w(TAG, "Streaming Gemini TTS interrupted/failed ($err); falling back")
+                    Log.w(TAG, "Streaming Gemini TTS error before audio started ($err)")
+                    val allowRoboticFallback = !_onlyHumanNeuralVoice.value && !hasStreamedAudioInSession
                     val leftover = cleanTextForSpeech(streamingFallbackBuffer.toString())
-                    if (leftover.isNotBlank()) {
+                    if (allowRoboticFallback && leftover.isNotBlank()) {
                         _activeEngineName.value = fallbackEngine.engineName
                         fallbackEngine.speak(
                             text = leftover,
@@ -261,6 +339,9 @@ class VoiceManager(
                             onError = { handleComplete() }
                         )
                     } else {
+                        if (_onlyHumanNeuralVoice.value && !hasStreamedAudioInSession) {
+                            _statusMessage.value = "Human neural voice unavailable — check internet"
+                        }
                         handleComplete()
                     }
                 }
@@ -270,7 +351,7 @@ class VoiceManager(
 
     fun enqueueStreamingSentence(sentence: String) {
         val cleaned = cleanTextForSpeech(sentence)
-        if (cleaned.isBlank() || !isStreamingSpeechActive) return
+        if (cleaned.isBlank() || !isStreamingSpeechActive || _isOutputMuted.value) return
         streamingFallbackBuffer.append(cleaned).append(" ")
         if (!neuralEngine.isAvailable) {
             geminiNeuralEngine.enqueueStreamingChunk(cleaned)
@@ -279,6 +360,13 @@ class VoiceManager(
 
     fun finishStreamingSpeechResponse(onDoneFallback: (() -> Unit)? = null) {
         if (!isStreamingSpeechActive) return
+        if (_isOutputMuted.value) {
+            isStreamingSpeechActive = false
+            _isSpeaking.value = false
+            resumeListeningSafely(60L)
+            onDoneFallback?.invoke()
+            return
+        }
         if (neuralEngine.isAvailable) {
             val fullText = streamingFallbackBuffer.toString().trim()
             isStreamingSpeechActive = false
@@ -299,7 +387,7 @@ class VoiceManager(
      */
     fun speak(text: String, onDone: (() -> Unit)? = null) {
         val cleaned = cleanTextForSpeech(text)
-        if (cleaned.isBlank()) {
+        if (cleaned.isBlank() || _isOutputMuted.value) {
             _isSpeaking.value = false
             _voiceState.value = if (_isMicSessionActive.value) VoiceState.LISTENING else VoiceState.OFF
             onDone?.invoke()
@@ -307,8 +395,7 @@ class VoiceManager(
             return
         }
 
-        // Pause SpeechRecognizer cleanly during playback so it doesn't transcribe Priya's own voice,
-        // while AEC BargeInMonitor stays awake for real human interruption!
+        // Pause SpeechRecognizer cleanly during playback so it doesn't transcribe Priya's own voice
         pauseRecognizerForPlayback()
 
         _voiceState.value = VoiceState.PRIYA_SPEAKING
@@ -334,40 +421,53 @@ class VoiceManager(
         }
 
         val speakWithOfflineFallback = {
-            _activeEngineName.value = fallbackEngine.engineName
-            mainHandler.post {
-                fallbackEngine.speak(
-                    text = cleaned,
-                    profile = profile,
-                    speed = _speechRate.value,
-                    onStart = {
-                        _isSpeaking.value = true
-                        _voiceState.value = VoiceState.PRIYA_SPEAKING
-                    },
-                    onDone = { triggerAutoListenAfterSpeech() },
-                    onError = { fbErr ->
-                        Log.e(TAG, "Device TTS error: $fbErr")
-                        triggerAutoListenAfterSpeech()
-                    }
-                )
+            if (_onlyHumanNeuralVoice.value) {
+                Log.w(TAG, "Robotic device TTS fallback suppressed (Only Human Neural Voice mode enabled)")
+                _statusMessage.value = "Human neural voice unavailable — check internet"
+                triggerAutoListenAfterSpeech()
+            } else {
+                _activeEngineName.value = fallbackEngine.engineName
+                mainHandler.post {
+                    fallbackEngine.speak(
+                        text = cleaned,
+                        profile = profile,
+                        speed = _speechRate.value,
+                        onStart = {
+                            _isSpeaking.value = true
+                            _voiceState.value = VoiceState.PRIYA_SPEAKING
+                        },
+                        onDone = { triggerAutoListenAfterSpeech() },
+                        onError = { fbErr ->
+                            Log.e(TAG, "Device TTS error: $fbErr")
+                            triggerAutoListenAfterSpeech()
+                        }
+                    )
+                }
             }
         }
 
+        var geminiAudioStarted = false
         val speakWithGeminiNeural = {
             _activeEngineName.value = geminiNeuralEngine.engineName
             geminiNeuralEngine.speakWithLatencyOption(
                 text = cleaned,
                 profile = profile,
                 speed = _speechRate.value,
-                lowLatency = false,
+                lowLatency = true,
                 onStart = {
+                    geminiAudioStarted = true
                     _isSpeaking.value = true
                     _voiceState.value = VoiceState.PRIYA_SPEAKING
                 },
                 onDone = { triggerAutoListenAfterSpeech() },
                 onError = { gErr ->
-                    Log.w(TAG, "Gemini neural TTS unavailable ($gErr); falling back to offline device TTS")
-                    speakWithOfflineFallback()
+                    if (geminiAudioStarted || _onlyHumanNeuralVoice.value) {
+                        Log.w(TAG, "Gemini neural TTS ended ($gErr); skipping robotic fallback")
+                        triggerAutoListenAfterSpeech()
+                    } else {
+                        Log.w(TAG, "Gemini neural TTS unavailable ($gErr); falling back to offline device TTS")
+                        speakWithOfflineFallback()
+                    }
                 }
             )
         }
@@ -549,7 +649,7 @@ class VoiceManager(
         }
     }
 
-    // --- Persistent Speech Recognition ---
+    // --- Persistent Call-Style Speech Recognition ---
     fun startListening(onResult: (String) -> Unit) {
         if (!hasRecordAudioPermission()) {
             _statusMessage.value = "Microphone permission required"
@@ -565,7 +665,9 @@ class VoiceManager(
             stopSpeaking(preserveMicSession = true)
         }
 
+        val startingNewCall = !_isMicSessionActive.value || isExplicitlyStopped
         isExplicitlyStopped = false
+        _isMicMuted.value = false
         consecutiveErrorCount = 0
         mainHandler.removeCallbacks(autoRestartRunnable)
         onSpeechResultCallback = onResult
@@ -573,8 +675,11 @@ class VoiceManager(
         _isMicSessionActive.value = true
         _isListening.value = true
         _voiceState.value = VoiceState.LISTENING
-        _statusMessage.value = "Always Listening • बोल्नुहोस् (STOP थिचे मात्र बन्द हुन्छ)"
+        _statusMessage.value = "Call Connected • बोल्नुहोस् (End Call थिचे मात्र बन्द हुन्छ)"
 
+        if (startingNewCall) {
+            startCallTimer()
+        }
         updateMicrophoneForegroundService(active = true)
         setupAndStartRecognizer()
     }
@@ -681,21 +786,34 @@ class VoiceManager(
             override fun onResults(results: Bundle?) {
                 _rmsLevel.value = 0f
                 consecutiveErrorCount = 0
+                if (_isMicMuted.value || isExplicitlyStopped || !_isMicSessionActive.value) {
+                    return
+                }
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val spokenText = matches?.firstOrNull() ?: ""
 
                 if (spokenText.isNotBlank()) {
+                    val normalized = spokenText.lowercase().trim()
+                    val now = System.currentTimeMillis()
+                    if (normalized == lastDispatchedTranscript && (now - lastDispatchedAtMs) < 1300L) {
+                        Log.d(TAG, "Ignoring duplicate SpeechRecognizer result within 1.3s: $spokenText")
+                        resumeListeningSafely(delayMs = 90L)
+                        return
+                    }
+                    lastDispatchedTranscript = normalized
+                    lastDispatchedAtMs = now
+
                     _liveTranscription.value = spokenText
                     _statusMessage.value = "Heard: \"$spokenText\""
 
-                    val lower = spokenText.lowercase().trim()
+                    val lower = normalized
                     val isExplicitVoiceShutdown = lower == "bye priya" || lower == "priya off" ||
                         lower.contains("voice mode off") || lower == "stop listening" ||
-                        lower == "mic off" || lower == "microphone off"
+                        lower == "mic off" || lower == "microphone off" || lower == "call kat" || lower == "end call"
 
                     if (isExplicitVoiceShutdown) {
                         stopListening()
-                        speak("Huss Boss! Mic session STOP gare.")
+                        speak("Huss Boss! Call end gare.")
                         return
                     }
 
@@ -707,7 +825,7 @@ class VoiceManager(
                     if (shouldAutoResumeListening()) {
                         _isListening.value = true
                         _voiceState.value = VoiceState.LISTENING
-                        _statusMessage.value = "Always Listening • म सुन्दै छु..."
+                        _statusMessage.value = "Live Call • म सुन्दै छु..."
                         resumeListeningSafely(delayMs = 90L)
                     } else {
                         _isListening.value = false
@@ -845,6 +963,8 @@ class VoiceManager(
     fun stopListening() {
         isExplicitlyStopped = true
         _isMicSessionActive.value = false
+        _isMicMuted.value = false
+        stopCallTimer()
         stopBargeInMonitor()
         mainHandler.removeCallbacks(autoRestartRunnable)
         try {
@@ -859,7 +979,7 @@ class VoiceManager(
         ) {
             _voiceState.value = VoiceState.OFF
         }
-        _statusMessage.value = "Mic OFF • Tap mic to start persistent voice"
+        _statusMessage.value = "Call Ended • Tap Call to talk with PRIYA"
         updateMicrophoneForegroundService(active = false)
     }
 

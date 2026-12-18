@@ -144,24 +144,45 @@ class AccessibilityAutomationEngine(private val context: Context) {
             )
         }
 
-        var root = service.rootInActiveWindow
+        val candidateRoots = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
         var windowCount = 1
         var activeTitle = PriyaAccessibilityService.activeWindowTitle.value
+        val selfPkg = context.packageName
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            val windows = service.windows
-            windowCount = windows.size.coerceAtLeast(if (root != null) 1 else 0)
-            if (root == null) {
-                val appWindow = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-                    ?: windows.firstOrNull()
-                root = appWindow?.root
+            val windows = service.windows.sortedWith(
+                compareByDescending<AccessibilityWindowInfo> { it.isActive }
+                    .thenByDescending { it.isFocused }
+                    .thenBy { if (it.type == AccessibilityWindowInfo.TYPE_APPLICATION) 0 else 1 }
+            )
+            val nonPriyaWindows = windows.filter { w ->
+                val pkg = w.root?.packageName?.toString().orEmpty()
+                w.type != AccessibilityWindowInfo.TYPE_SYSTEM &&
+                    w.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                    w.type != AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER &&
+                    pkg != selfPkg
+            }
+            val chosenWindows = nonPriyaWindows.ifEmpty { windows }
+            windowCount = chosenWindows.size.coerceAtLeast(if (service.rootInActiveWindow != null) 1 else 0)
+            chosenWindows.forEach { w ->
+                w.root?.let { r ->
+                    if (candidateRoots.none { it == r }) candidateRoots.add(r)
+                }
                 if (activeTitle.isBlank()) {
-                    activeTitle = appWindow?.title?.toString().orEmpty()
+                    activeTitle = w.title?.toString().orEmpty()
                 }
             }
         }
+        service.rootInActiveWindow?.let { activeRoot ->
+            if (candidateRoots.isEmpty()) {
+                candidateRoots.add(activeRoot)
+            } else if (activeRoot.packageName?.toString() != selfPkg && candidateRoots.none { it == activeRoot }) {
+                candidateRoots.add(0, activeRoot)
+            }
+        }
 
-        if (root == null) {
+        val primaryRoot = candidateRoots.firstOrNull()
+        if (primaryRoot == null) {
             return ScreenSnapshot(
                 packageName = "",
                 windowCount = windowCount,
@@ -176,7 +197,7 @@ class AccessibilityAutomationEngine(private val context: Context) {
             )
         }
 
-        val detectedPkg = root.packageName?.toString() ?: ""
+        val detectedPkg = primaryRoot.packageName?.toString() ?: ""
         val appLabel = resolveAppDisplayName(detectedPkg)
         _currentActivePackage.value = detectedPkg
 
@@ -281,7 +302,7 @@ class AccessibilityAutomationEngine(private val context: Context) {
         }
 
         try {
-            walk(root)
+            candidateRoots.forEach { walk(it) }
         } catch (e: Exception) {
             Log.e("AutomationEngine", "Tree walk error: ${e.message}")
         }

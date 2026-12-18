@@ -44,6 +44,10 @@ class ActionExecutor(
     private val alarmTimerManager by lazy {
         JarvisAlarmTimerManager(context, JarvisAudioEffects)
     }
+    val browserEngine by lazy {
+        com.example.browser.BrowserAutomationEngine(context, actionManager)
+    }
+    var onPythonSpeak: ((String) -> Unit)? = null
 
     private val _actionTimeline = MutableStateFlow<List<ActionTimelineEvent>>(emptyList())
     val actionTimeline: StateFlow<List<ActionTimelineEvent>> = _actionTimeline.asStateFlow()
@@ -203,7 +207,23 @@ class ActionExecutor(
                     message = invocation.arguments["message"]?.toString() ?: ""
                 )
                 ToolName.CALL_CONTACT -> executeCallContact(invocation.arguments["contactNameOrNumber"]?.toString() ?: "")
-                ToolName.SEND_NOTIFICATION_REPLY -> executeSendNotificationReply(invocation.arguments["message"]?.toString() ?: "")
+                ToolName.SEND_NOTIFICATION_REPLY -> executeSendNotificationReply(
+                    message = invocation.arguments["message"]?.toString() ?: "",
+                    appName = invocation.arguments["appName"]?.toString()?.takeIf { it.isNotBlank() },
+                    sender = invocation.arguments["sender"]?.toString()?.takeIf { it.isNotBlank() }
+                )
+                ToolName.READ_NOTIFICATIONS -> executeReadNotifications(
+                    appName = invocation.arguments["appName"]?.toString()?.takeIf { it.isNotBlank() }
+                )
+                ToolName.BROWSER_AUTOMATION -> executeBrowserAutomation(
+                    action = invocation.arguments["action"]?.toString() ?: "search_and_summarize",
+                    targetOrQuery = invocation.arguments["targetOrQuery"]?.toString() ?: "",
+                    engine = invocation.arguments["engine"]?.toString() ?: "google"
+                )
+                ToolName.RUN_PYTHON_AUTOMATION -> executeRunPythonAutomation(
+                    scriptOrPreset = invocation.arguments["script"]?.toString() ?: "",
+                    allowConsequential = invocation.userConfirmed
+                )
                 ToolName.TAKE_SCREENSHOT -> executeTakeScreenshot()
                 ToolName.DEVICE_UTILITY -> executeDeviceUtility(
                     command = invocation.arguments["command"]?.toString() ?: "",
@@ -286,7 +306,13 @@ class ActionExecutor(
             }
             ToolName.SEND_NOTIFICATION_REPLY -> {
                 val msg = invocation.arguments["message"] ?: ""
-                "Send quick reply: \"$msg\""
+                val app = invocation.arguments["appName"]?.toString()?.takeIf { it.isNotBlank() }
+                val sender = invocation.arguments["sender"]?.toString()?.takeIf { it.isNotBlank() }
+                val targetLabel = listOfNotNull(sender, app).joinToString(" on ").ifBlank { "latest message" }
+                "Send reply to $targetLabel: \"$msg\""
+            }
+            ToolName.RUN_PYTHON_AUTOMATION -> {
+                "Execute Python script with messaging/calls"
             }
             ToolName.WINDOWS_PC_ACTION -> {
                 val cmd = invocation.arguments["command"] ?: ""
@@ -552,6 +578,20 @@ class ActionExecutor(
             "email" -> messagingManager.sendEmail(recipient, "Message from PRIYA", message)
             else -> messagingManager.sendWhatsAppMessage(recipient, message)
         }
+        if (res.first && PriyaAccessibilityService.isServiceRunning && platform.lowercase() in listOf("whatsapp", "sms", "messenger")) {
+            delay(1000)
+            val autoClicked = PriyaAccessibilityService.clickElementByText("send") ||
+                PriyaAccessibilityService.clickElementByText("पठाउनुहोस्") ||
+                PriyaAccessibilityService.clickElementByText("पठाउ")
+            if (autoClicked) {
+                return ActionResult.Success(
+                    tool = ToolName.COMPOSE_MESSAGE,
+                    output = "${res.second} (Hands-free auto-sent!)",
+                    verified = true,
+                    verificationDetails = "Sent $platform message to '$recipient' automatically via Accessibility."
+                )
+            }
+        }
         delay(250)
         return if (res.first) {
             ActionResult.Success(
@@ -585,7 +625,11 @@ class ActionExecutor(
         }
     }
 
-    private suspend fun executeSendNotificationReply(message: String): ActionResult {
+    private suspend fun executeSendNotificationReply(
+        message: String,
+        appName: String? = null,
+        sender: String? = null
+    ): ActionResult {
         if (message.isBlank()) {
             return ActionResult.Failure(
                 tool = ToolName.SEND_NOTIFICATION_REPLY,
@@ -593,31 +637,197 @@ class ActionExecutor(
             )
         }
 
-        // 1. Try replying via active NotificationListener RemoteInput
-        val latest = PriyaNotificationListenerService.latestNotification.value
-        if (latest != null && PriyaNotificationListenerService.sendReply(context, latest, message)) {
+        // 1. Try replying directly via matching NotificationListener RemoteInput (100% hands-free)
+        val matchedNotif = PriyaNotificationListenerService.findMatchingNotification(appName, sender)
+        if (matchedNotif != null && PriyaNotificationListenerService.sendReply(context, matchedNotif, message)) {
             return ActionResult.Success(
                 tool = ToolName.SEND_NOTIFICATION_REPLY,
-                output = "Replied to ${latest.sender} on ${latest.appName}: \"$message\"",
+                output = "Replied to ${matchedNotif.sender} on ${matchedNotif.appName}: \"$message\"",
                 verified = true
             )
         }
 
-        // 2. Fallback: type & send in active foreground messaging app via Accessibility
-        val typedAndSent = withContext(Dispatchers.IO) {
-            PriyaAccessibilityService.typeAndSendReply(message)
+        // 2. If Accessibility is ON and app/sender was specified, open app -> tap sender -> type & send
+        if (PriyaAccessibilityService.isServiceRunning) {
+            if (!appName.isNullOrBlank()) {
+                val prevPkg = automationEngine.captureScreenSnapshot().packageName
+                val launch = actionManager.openAppOrService(appName)
+                if (launch.first) {
+                    automationEngine.waitForWindowChangeOrContent(prevPkg, timeoutMs = 4000)
+                    delay(400)
+                }
+            }
+            if (!sender.isNullOrBlank()) {
+                automationEngine.smartTapElement(sender, maxScrolls = 1)
+                delay(450)
+            }
+            val typedAndSent = withContext(Dispatchers.IO) {
+                PriyaAccessibilityService.typeAndSendReply(message)
+            }
+            if (typedAndSent) {
+                return ActionResult.Success(
+                    tool = ToolName.SEND_NOTIFICATION_REPLY,
+                    output = "Hands-free replied${sender?.let { " to $it" } ?: ""}${appName?.let { " on $it" } ?: ""}: \"$message\"",
+                    verified = true
+                )
+            }
         }
-        return if (typedAndSent) {
+
+        // 3. If sender was specified without active notification/chat input, try direct messaging fallback
+        if (!sender.isNullOrBlank()) {
+            val platform = appName?.lowercase() ?: "whatsapp"
+            val fallbackRes = when {
+                platform.contains("sms") || platform.contains("message") -> messagingManager.sendSms(sender, message)
+                platform.contains("messenger") -> messagingManager.sendMessengerMessage(sender, message)
+                else -> messagingManager.sendWhatsAppMessage(sender, message)
+            }
+            if (fallbackRes.first) {
+                return ActionResult.Success(
+                    tool = ToolName.SEND_NOTIFICATION_REPLY,
+                    output = fallbackRes.second,
+                    verified = true
+                )
+            }
+        }
+
+        return ActionResult.Failure(
+            tool = ToolName.SEND_NOTIFICATION_REPLY,
+            error = "No matching replyable notification or active chat box found.",
+            recoverySuggestion = "Enable Notification Access in Authorize Mobile Dashboard or open the chat screen."
+        )
+    }
+
+    private fun executeReadNotifications(appName: String?): ActionResult {
+        val summary = PriyaNotificationListenerService.getRecentNotificationsSummary(appFilter = appName, limit = 4)
+        return ActionResult.Success(
+            tool = ToolName.READ_NOTIFICATIONS,
+            output = summary,
+            verified = true
+        )
+    }
+
+    private suspend fun executeBrowserAutomation(
+        action: String,
+        targetOrQuery: String,
+        engine: String
+    ): ActionResult {
+        if (targetOrQuery.isBlank()) {
+            return ActionResult.Failure(ToolName.BROWSER_AUTOMATION, "Query or URL cannot be empty.")
+        }
+        return when (action.lowercase()) {
+            "open_url" -> {
+                val res = browserEngine.openUrl(targetOrQuery)
+                if (res.first) ActionResult.Success(ToolName.BROWSER_AUTOMATION, res.second, verified = true)
+                else ActionResult.Failure(ToolName.BROWSER_AUTOMATION, res.second)
+            }
+            "open_search" -> {
+                val res = browserEngine.searchInBrowser(targetOrQuery, engine)
+                if (res.first) ActionResult.Success(ToolName.BROWSER_AUTOMATION, res.second, verified = true)
+                else ActionResult.Failure(ToolName.BROWSER_AUTOMATION, res.second)
+            }
+            "read_url" -> {
+                val page = browserEngine.fetchAndReadPage(targetOrQuery)
+                if (page.success) {
+                    val header = if (page.title.isNotBlank()) "${page.title}\n" else ""
+                    ActionResult.Success(ToolName.BROWSER_AUTOMATION, "$header${page.textSummary}", verified = true)
+                } else {
+                    ActionResult.Failure(ToolName.BROWSER_AUTOMATION, page.error ?: "Could not read webpage.")
+                }
+            }
+            else -> {
+                val summary = browserEngine.searchWebLiveSummary(targetOrQuery)
+                ActionResult.Success(ToolName.BROWSER_AUTOMATION, summary, verified = true)
+            }
+        }
+    }
+
+    suspend fun executeRunPythonAutomation(
+        scriptOrPreset: String,
+        allowConsequential: Boolean = false
+    ): ActionResult {
+        val resolvedScript = com.example.automation.PythonAutomationEngine.PRESETS
+            .firstOrNull { it.id.equals(scriptOrPreset.trim(), ignoreCase = true) || it.title.equals(scriptOrPreset.trim(), ignoreCase = true) }
+            ?.script
+            ?: scriptOrPreset
+
+        if (resolvedScript.isBlank()) {
+            return ActionResult.Failure(ToolName.RUN_PYTHON_AUTOMATION, "Python script is empty.")
+        }
+
+        val bridge = object : com.example.automation.PriyaPythonHostBridge {
+            override suspend fun openApp(name: String): String = actionManager.openAppOrService(name).second
+            override suspend fun tap(target: String): Boolean = automationEngine.smartTapElement(target, maxScrolls = 1)
+            override suspend fun typeText(text: String, submit: Boolean): Boolean =
+                automationEngine.smartTypeAndSubmit(text, fieldHint = null, submit = submit)
+            override suspend fun scroll(direction: String): Boolean =
+                automationEngine.scroll(forward = !direction.equals("up", ignoreCase = true))
+            override suspend fun back(): Boolean = PriyaAccessibilityService.performBack()
+            override suspend fun home(): Boolean = PriyaAccessibilityService.performHome()
+            override suspend fun recents(): Boolean = PriyaAccessibilityService.performRecents()
+            override suspend fun readScreen(): String = automationEngine.captureScreenSnapshot().summary
+            override suspend fun readNotifications(): String = PriyaNotificationListenerService.getRecentNotificationsSummary()
+            override suspend fun searchWeb(query: String): String = browserEngine.searchWebLiveSummary(query)
+            override suspend fun fetchUrl(url: String): String = browserEngine.fetchAndReadPage(url).textSummary
+            override suspend fun openUrl(url: String): Boolean = browserEngine.openUrl(url).first
+            override suspend fun replyMessage(message: String, app: String, sender: String): String {
+                val res = executeSendNotificationReply(message, app.ifBlank { null }, sender.ifBlank { null })
+                return when (res) {
+                    is ActionResult.Success -> res.output
+                    is ActionResult.Failure -> res.error
+                    is ActionResult.ConfirmationRequired -> res.description
+                }
+            }
+            override suspend fun sendMessage(platform: String, recipient: String, message: String): String {
+                val res = executeComposeMessage(platform, recipient, message)
+                return when (res) {
+                    is ActionResult.Success -> res.output
+                    is ActionResult.Failure -> res.error
+                    is ActionResult.ConfirmationRequired -> res.description
+                }
+            }
+            override fun getBatteryPercent(): Int {
+                val bm = context.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+                return bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+            }
+            override suspend fun setTorch(on: Boolean): Boolean {
+                return executeDeviceUtility(if (on) "torch_on" else "torch_off") is ActionResult.Success
+            }
+            override fun onSpeak(text: String) {
+                onPythonSpeak?.invoke(text)
+            }
+        }
+
+        val engine = com.example.automation.PythonAutomationEngine(bridge, allowConsequentialActions = allowConsequential)
+        val result = engine.execute(resolvedScript)
+
+        if (result.requiresConfirmation) {
+            val inv = ToolInvocation(
+                tool = ToolName.RUN_PYTHON_AUTOMATION,
+                arguments = mapOf("script" to resolvedScript),
+                userConfirmed = false,
+                rationale = result.confirmationPrompt ?: "Python script requests messaging/call execution."
+            )
+            _pendingConfirmation.value = inv
+            return ActionResult.ConfirmationRequired(
+                tool = ToolName.RUN_PYTHON_AUTOMATION,
+                description = result.confirmationPrompt ?: "Run Python script with messaging",
+                invocation = inv,
+                promptNepali = "Boss, yo Python script le message pathauna khojdai chha — garूँ ta? (${result.confirmationPrompt})",
+                promptEnglish = result.confirmationPrompt ?: "Confirm running Python script?"
+            )
+        }
+
+        return if (result.success) {
             ActionResult.Success(
-                tool = ToolName.SEND_NOTIFICATION_REPLY,
-                output = "Typed and sent reply in active chat: \"$message\"",
-                verified = true
+                tool = ToolName.RUN_PYTHON_AUTOMATION,
+                output = result.formatSummary(),
+                verified = true,
+                verificationDetails = "Executed in ${result.executionTimeMs}ms"
             )
         } else {
             ActionResult.Failure(
-                tool = ToolName.SEND_NOTIFICATION_REPLY,
-                error = "No active replyable notification or open chat input box found.",
-                recoverySuggestion = "Enable Notification Access or open the chat screen first."
+                tool = ToolName.RUN_PYTHON_AUTOMATION,
+                error = result.error ?: "Python script execution failed."
             )
         }
     }

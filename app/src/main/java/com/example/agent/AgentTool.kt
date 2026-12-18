@@ -37,6 +37,9 @@ enum class ToolName(val id: String) {
     ALARM_TIMER("alarm_timer"),
     WEB_SEARCH("web_search"),
     SEND_NOTIFICATION_REPLY("send_notification_reply"),
+    READ_NOTIFICATIONS("read_notifications"),
+    BROWSER_AUTOMATION("browser_automation"),
+    RUN_PYTHON_AUTOMATION("run_python_automation"),
     IN_APP_SEARCH_AND_ACTION("in_app_search_and_action"),
     AUTONOMOUS_UI_TASK("autonomous_ui_task");
 
