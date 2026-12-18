@@ -1,0 +1,43 @@
+{
+  "entities": {
+    "users": {
+      "title": "User Profile",
+      "description": "User profile with calling name, title, and preferences",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "callingName": { "type": "string" },
+        "title": { "type": "string" },
+        "lastActive": { "type": "number" }
+      },
+      "required": ["id", "email"]
+    },
+    "conversations": {
+      "title": "Conversation Session",
+      "description": "User conversation session with Priya AI",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "messageCount": { "type": "number" }
+      },
+      "required": ["id", "title"]
+    },
+    "messages": {
+      "title": "Chat Message",
+      "description": "Individual message within a conversation",
+      "properties": {
+        "id": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "role": { "type": "string" },
+        "content": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "provider": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "conversationId", "role", "content"]
+    }
+  }
+}
