@@ -267,11 +267,12 @@ class AuthenticationManager(
      */
     suspend fun signInWithGoogleOAuthWeb(activity: android.app.Activity): Result<PriyaUser> = withContext(Dispatchers.Main) {
         try {
-            val pendingTask = firebaseAuth.pendingAuthResult
-            val authTask = if (pendingTask != null) {
-                pendingTask
+            val existingPending = firebaseAuth.pendingAuthResult
+            val authTask = if (existingPending != null && (!existingPending.isComplete || existingPending.isSuccessful)) {
+                existingPending
             } else {
                 val provider = com.google.firebase.auth.OAuthProvider.newBuilder("google.com")
+                    .setScopes(listOf("email", "profile"))
                     .addCustomParameter("prompt", "select_account")
                     .build()
                 firebaseAuth.startActivityForSignInWithProvider(activity, provider)
@@ -293,8 +294,10 @@ class AuthenticationManager(
             }
             Result.success(finalizeFirebaseUser(fbUser))
         } catch (e: Exception) {
-            Log.e(tag, "Firebase Google Web OAuth sign-in failed: ${e.message}", e)
-            Result.failure(e)
+            val code = (e as? com.google.firebase.auth.FirebaseAuthException)?.errorCode
+            val detail = if (!code.isNullOrBlank()) "[$code] ${e.localizedMessage ?: e.message}" else (e.localizedMessage ?: e.message ?: "Unknown OAuth error")
+            Log.e(tag, "Firebase Google Web OAuth sign-in failed: $detail", e)
+            Result.failure(Exception(detail, e))
         }
     }
 
@@ -304,6 +307,9 @@ class AuthenticationManager(
     suspend fun checkPendingOAuthSignIn(): Result<PriyaUser?> = withContext(Dispatchers.Main) {
         try {
             val pendingTask = firebaseAuth.pendingAuthResult ?: return@withContext Result.success(null)
+            if (pendingTask.isComplete && !pendingTask.isSuccessful) {
+                return@withContext Result.success(null)
+            }
             val fbUser = suspendCancellableCoroutine<FirebaseUser?> { cont ->
                 pendingTask
                     .addOnSuccessListener { res -> cont.resume(res.user ?: firebaseAuth.currentUser) }

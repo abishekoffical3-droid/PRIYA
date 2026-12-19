@@ -2110,11 +2110,17 @@ class PriyaViewModel(
     }
 
     private suspend fun onFirebaseSignInSuccess(user: com.example.data.security.PriyaUser) {
-        refreshDeveloperVipState()
+        try {
+            refreshDeveloperVipState()
+        } catch (_: Exception) {}
         showNotification("Firebase Authenticated: ${user.callingSalutation}")
-        voiceManager.speak(com.example.data.security.UserNameHelper.getHindiGreeting(user.callingName, user.title))
+        try {
+            voiceManager.speak(com.example.data.security.UserNameHelper.getHindiGreeting(user.callingName, user.title))
+        } catch (_: Exception) {}
         viewModelScope.launch(Dispatchers.IO) {
-            repository.syncCloudConversations(user.id)
+            try {
+                repository.syncCloudConversations(user.id)
+            } catch (_: Exception) {}
         }
         _isLoginCelebrationActive.value = true
         delay(1600)
@@ -2148,45 +2154,43 @@ class PriyaViewModel(
                     if (firebaseResult.isSuccess) {
                         onFirebaseSignInSuccess(firebaseResult.getOrThrow())
                     } else {
-                        val fbErr = firebaseResult.exceptionOrNull()?.localizedMessage ?: "Firebase authentication error"
-                        _googleAuthError.value = "Firebase Sign-In failed: $fbErr"
+                        val fbEx = firebaseResult.exceptionOrNull()
+                        val code = (fbEx as? com.google.firebase.auth.FirebaseAuthException)?.errorCode
+                        val fbErr = if (!code.isNullOrBlank()) "[$code] ${fbEx.localizedMessage}" else (fbEx?.localizedMessage ?: "Firebase authentication error")
+                        _googleAuthError.value = "Firebase Sign-In failed: $fbErr\n${googleSignInHelper.buildDiagnosticsSummary()}"
                     }
                     return@launch
                 }
 
                 val rawErr = idTokenResult.exceptionOrNull()?.message ?: "Google account not selected."
-                if (rawErr.contains("was cancelled by user", ignoreCase = true)) {
+                if (rawErr == GoogleSignInHelper.USER_CANCELLED_MESSAGE) {
                     _isAuthLoading.value = false
-                    showNotification("Google Sign-In cancelled")
+                    _googleAuthError.value = "Google Sign-In was cancelled. Tap 'Sign in with Google (Browser)' below to login directly.\n${googleSignInHelper.buildDiagnosticsSummary()}"
                     return@launch
                 }
 
                 // Automatic fallback: Firebase Web OAuth Google Sign-In (works even when APK signing SHA-1 differs)
                 val activity = googleSignInHelper.findActivity(activityContext)
                 if (activity != null) {
-                    showNotification("Opening secure Google Sign-In...")
+                    showNotification("Opening Browser Google Sign-In...")
                     val oauthResult = authManager.signInWithGoogleOAuthWeb(activity)
                     _isAuthLoading.value = false
                     if (oauthResult.isSuccess) {
                         onFirebaseSignInSuccess(oauthResult.getOrThrow())
                     } else {
-                        val oauthErr = oauthResult.exceptionOrNull()?.localizedMessage ?: rawErr
-                        if (oauthErr.contains("canceled by the user", ignoreCase = true) || oauthErr.contains("closed", ignoreCase = true)) {
-                            showNotification("Google Sign-In cancelled")
-                        } else {
-                            _googleAuthError.value = "Google Sign-In failed: $oauthErr"
-                        }
+                        val oauthErr = oauthResult.exceptionOrNull()?.message ?: rawErr
+                        _googleAuthError.value = "Google Sign-In failed: $oauthErr\n${googleSignInHelper.buildDiagnosticsSummary()}"
                     }
                 } else {
                     _isAuthLoading.value = false
-                    _googleAuthError.value = rawErr
+                    _googleAuthError.value = "$rawErr\n${googleSignInHelper.buildDiagnosticsSummary()}"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 _isAuthLoading.value = false
                 throw e
             } catch (e: Exception) {
                 _isAuthLoading.value = false
-                _googleAuthError.value = "Error: ${e.localizedMessage ?: e.message}"
+                _googleAuthError.value = "Error: ${e.localizedMessage ?: e.message}\n${googleSignInHelper.buildDiagnosticsSummary()}"
             }
         }
     }
@@ -2206,19 +2210,15 @@ class PriyaViewModel(
                 if (oauthResult.isSuccess) {
                     onFirebaseSignInSuccess(oauthResult.getOrThrow())
                 } else {
-                    val oauthErr = oauthResult.exceptionOrNull()?.localizedMessage ?: "Browser Google Sign-In failed"
-                    if (oauthErr.contains("canceled by the user", ignoreCase = true) || oauthErr.contains("closed", ignoreCase = true)) {
-                        showNotification("Google Sign-In cancelled")
-                    } else {
-                        _googleAuthError.value = "Google Sign-In failed: $oauthErr"
-                    }
+                    val oauthErr = oauthResult.exceptionOrNull()?.message ?: "Browser Google Sign-In failed"
+                    _googleAuthError.value = "Browser Sign-In failed: $oauthErr\n${googleSignInHelper.buildDiagnosticsSummary()}"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 _isAuthLoading.value = false
                 throw e
             } catch (e: Exception) {
                 _isAuthLoading.value = false
-                _googleAuthError.value = "Error: ${e.localizedMessage ?: e.message}"
+                _googleAuthError.value = "Error: ${e.localizedMessage ?: e.message}\n${googleSignInHelper.buildDiagnosticsSummary()}"
             }
         }
     }
@@ -2232,7 +2232,7 @@ class PriyaViewModel(
                 authManager.signInWithGoogleIdToken(idTokenResult.getOrThrow())
             } else {
                 val rawErr = idTokenResult.exceptionOrNull()?.message ?: "Google account not selected."
-                if (rawErr.contains("was cancelled by user", ignoreCase = true)) {
+                if (rawErr == GoogleSignInHelper.USER_CANCELLED_MESSAGE) {
                     Result.failure(Exception(rawErr))
                 } else {
                     val activity = googleSignInHelper.findActivity(activityContext)
@@ -2247,16 +2247,18 @@ class PriyaViewModel(
             _isAuthLoading.value = false
             if (firebaseResult.isSuccess) {
                 val user = firebaseResult.getOrThrow()
-                refreshDeveloperVipState()
+                try { refreshDeveloperVipState() } catch (_: Exception) {}
                 showNotification("Firebase Authenticated: ${user.callingSalutation}")
-                voiceManager.speak(com.example.data.security.UserNameHelper.getHindiGreeting(user.callingName, user.title))
+                try {
+                    voiceManager.speak(com.example.data.security.UserNameHelper.getHindiGreeting(user.callingName, user.title))
+                } catch (_: Exception) {}
                 viewModelScope.launch(Dispatchers.IO) {
-                    repository.syncCloudConversations(user.id)
+                    try { repository.syncCloudConversations(user.id) } catch (_: Exception) {}
                 }
                 Pair(true, "Success! Logged in with Google & Firebase: ${user.callingSalutation}")
             } else {
-                val fbErr = firebaseResult.exceptionOrNull()?.localizedMessage ?: "Firebase authentication error"
-                val err = "Firebase Sign-In failed: $fbErr"
+                val fbErr = firebaseResult.exceptionOrNull()?.message ?: "Firebase authentication error"
+                val err = "Firebase Sign-In failed: $fbErr\n${googleSignInHelper.buildDiagnosticsSummary()}"
                 _googleAuthError.value = err
                 Pair(false, err)
             }
@@ -2265,7 +2267,7 @@ class PriyaViewModel(
             throw e
         } catch (e: Exception) {
             _isAuthLoading.value = false
-            val err = "Error: ${e.localizedMessage ?: e.message}"
+            val err = "Error: ${e.localizedMessage ?: e.message}\n${googleSignInHelper.buildDiagnosticsSummary()}"
             _googleAuthError.value = err
             Pair(false, err)
         }

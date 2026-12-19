@@ -314,28 +314,51 @@ fun AuthScreen(viewModel: PriyaViewModel) {
 
                 // Error Banner if Google Auth failed
                 if (!googleAuthError.isNullOrBlank()) {
+                    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
                         borderColor = Color.Red.copy(alpha = 0.8f),
                         backgroundColor = Color(0xFF220A0A)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Error, contentDescription = null, tint = Color.Red, modifier = Modifier.size(20.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Google Sign-In Alert",
-                                    color = Color.Red,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = googleAuthError ?: "",
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    fontSize = 11.sp
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Default.Error, contentDescription = "Sign-In Error", tint = Color.Red, modifier = Modifier.size(20.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Google Sign-In Alert",
+                                        color = Color.Red,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = googleAuthError ?: "",
+                                        color = Color.White.copy(alpha = 0.9f),
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 14.sp
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(googleAuthError ?: ""))
+                                        viewModel.showToast("Error details copied")
+                                    },
+                                    modifier = Modifier.testTag("copy_auth_error_button")
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy error details", tint = NeonCyan, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("COPY DETAILS", color = NeonCyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                }
                             }
                         }
                     }
@@ -354,18 +377,33 @@ fun AuthScreen(viewModel: PriyaViewModel) {
                     }
                 )
 
-                TextButton(
+                OutlinedButton(
                     onClick = {
                         viewModel.clearGoogleAuthError()
                         viewModel.signInWithGoogleBrowserFallback(context)
                     },
                     enabled = !isAuthLoading,
-                    modifier = Modifier.testTag("google_browser_fallback_button")
+                    shape = RoundedCornerShape(14.dp),
+                    border = ButtonDefaults.outlinedButtonBorder.copy(
+                        brush = androidx.compose.ui.graphics.SolidColor(NeonCyan.copy(alpha = 0.65f))
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("google_browser_fallback_button")
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.OpenInBrowser,
+                        contentDescription = "Browser Google Sign-In",
+                        tint = NeonCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Trouble signing in? Use Browser Google Sign-In",
-                        color = NeonCyan.copy(alpha = 0.9f),
-                        fontSize = 11.5.sp,
+                        text = "Sign in with Google (Browser)",
+                        color = NeonCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace
                     )
                 }

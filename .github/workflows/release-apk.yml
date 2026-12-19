@@ -1,4 +1,4 @@
-name: PRIYA v1.0.2 Android Release
+name: PRIYA v1.0.3 Android Release
 
 on:
   push:
@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v1.0.2)'
+        description: 'Release tag (e.g. v1.0.3)'
         required: false
-        default: 'v1.0.2'
+        default: 'v1.0.3'
 
 permissions:
   contents: write
@@ -53,9 +53,10 @@ jobs:
         run: |
           if [ ! -s debug.keystore ] && [ -s debug.keystore.base64 ]; then
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+            echo "Decoded debug.keystore from debug.keystore.base64."
           fi
           if [ ! -s debug.keystore ]; then
-            echo "debug.keystore not found in repository; generating fallback debug keystore..."
+            echo "::warning::debug.keystore.base64 missing in repository! Generating temporary debug keystore."
             keytool -genkeypair -noprompt \
               -keystore debug.keystore \
               -storetype PKCS12 \
@@ -67,6 +68,8 @@ jobs:
               -keypass android \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          echo "debug.keystore SHA-1:"
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
 
       - name: Configure release signing keystore
         env:
@@ -76,22 +79,82 @@ jobs:
         run: |
           set +e
           KEYSTORE_FILE="${{ runner.temp }}/priya-upload-key.jks"
+          REGISTERED_HEX="331320c9058601dff4e27a3104da9fbcfa563f9f"
           mkdir -p "$(dirname "$KEYSTORE_FILE")"
           rm -f "$KEYSTORE_FILE"
           CONFIGURED=0
 
+          # Helper: extract normalized lowercase SHA-1 (no colons) from keystore alias
+          get_sha1_hex() {
+            local ks="$1"
+            local alias_name="$2"
+            local pass="$3"
+            keytool -list -v -keystore "$ks" -alias "$alias_name" -storepass "$pass" 2>/dev/null \
+              | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//' | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]'
+          }
+
+          # 1. Always prefer the Firebase-registered keystore (debug.keystore.base64 -> alias upload)
+          #    if it matches app/google-services.json so Google Sign-In works out of the box.
+          DEBUG_HEX="$(get_sha1_hex debug.keystore androiddebugkey android)"
+          echo "Registered SHA-1 in google-services.json: $REGISTERED_HEX"
+          echo "Repository debug.keystore SHA-1:          ${DEBUG_HEX:-missing}"
+
+          # Check if user provided custom release secrets AND whether their SHA-1 matches Firebase
+          SECRET_OK=0
+          SECRET_MATCHES_FIREBASE=0
+          SECRET_KS="${{ runner.temp }}/secret-upload-key.jks"
+          rm -f "$SECRET_KS"
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            if printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE" 2>/dev/null && \
-               keytool -list -keystore "$KEYSTORE_FILE" -storepass "$SECRET_STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
-              echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-              echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
-              echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
-              echo "Using repository release signing secrets."
-              CONFIGURED=1
+            if printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$SECRET_KS" 2>/dev/null && \
+               keytool -list -keystore "$SECRET_KS" -storepass "$SECRET_STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+              SECRET_OK=1
+              SECRET_HEX="$(get_sha1_hex "$SECRET_KS" upload "$SECRET_STORE_PASSWORD")"
+              echo "GitHub secret keystore SHA-1:             ${SECRET_HEX:-unknown}"
+              if [ "$SECRET_HEX" = "$REGISTERED_HEX" ]; then
+                SECRET_MATCHES_FIREBASE=1
+              fi
             else
-              echo "Warning: Provided release signing secrets could not be decoded or verified; falling back."
-              rm -f "$KEYSTORE_FILE"
+              echo "::warning::Provided release signing secrets could not be decoded or verified; ignoring."
+              rm -f "$SECRET_KS"
             fi
+          fi
+
+          if [ "$SECRET_OK" -eq 1 ] && [ "$SECRET_MATCHES_FIREBASE" -eq 1 ]; then
+            mv "$SECRET_KS" "$KEYSTORE_FILE"
+            FINAL_PASS="$SECRET_STORE_PASSWORD"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Using repository release signing secrets (SHA-1 matches Firebase)."
+            CONFIGURED=1
+          elif [ "$DEBUG_HEX" = "$REGISTERED_HEX" ] && [ -s debug.keystore ]; then
+            if [ "$SECRET_OK" -eq 1 ]; then
+              echo "::warning::GitHub RELEASE_KEYSTORE_BASE64 SHA-1 ($SECRET_HEX) does NOT match Firebase ($REGISTERED_HEX). Using Firebase-registered keystore so Google Sign-In works!"
+              rm -f "$SECRET_KS"
+            fi
+            if cp debug.keystore "$KEYSTORE_FILE" && \
+               keytool -changealias -noprompt \
+                 -alias androiddebugkey \
+                 -destalias upload \
+                 -keystore "$KEYSTORE_FILE" \
+                 -storepass android \
+                 -keypass android && \
+               keytool -list -keystore "$KEYSTORE_FILE" -storepass android -alias upload >/dev/null 2>&1; then
+              FINAL_PASS="android"
+              echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+              echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+              echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+              echo "Configured release signing with Firebase-registered SHA-1 certificate ($REGISTERED_HEX)."
+              CONFIGURED=1
+            fi
+          elif [ "$SECRET_OK" -eq 1 ]; then
+            mv "$SECRET_KS" "$KEYSTORE_FILE"
+            FINAL_PASS="$SECRET_STORE_PASSWORD"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "::warning::Using custom GitHub secret keystore (SHA-1: $SECRET_HEX). Add this SHA-1 to Firebase Console if Google Sign-In prompts for it."
+            CONFIGURED=1
           fi
 
           if [ "$CONFIGURED" -eq 0 ] && [ -s debug.keystore ]; then
@@ -103,14 +166,12 @@ jobs:
                  -storepass android \
                  -keypass android && \
                keytool -list -keystore "$KEYSTORE_FILE" -storepass android -alias upload >/dev/null 2>&1; then
+              FINAL_PASS="android"
               echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
               echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
               echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
-              echo "Configured release signing with Firebase-registered SHA-1 certificate."
+              echo "::warning::Using adapted debug.keystore (SHA-1: $DEBUG_HEX)."
               CONFIGURED=1
-            else
-              echo "Warning: Could not adapt debug.keystore for release signing; generating fallback upload keystore."
-              rm -f "$KEYSTORE_FILE"
             fi
           fi
 
@@ -126,11 +187,19 @@ jobs:
               -storepass android \
               -keypass android \
               -dname "CN=PRIYA,O=AbhishekBhusal,C=NP"
+            FINAL_PASS="android"
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
-            echo "Configured fallback CI upload keystore."
+            echo "::warning::Generated fallback CI upload keystore — Google Credential Manager will use Browser OAuth fallback unless this SHA-1 is added in Firebase Console."
           fi
+
+          FINAL_HEX="$(get_sha1_hex "$KEYSTORE_FILE" upload "${FINAL_PASS:-android}")"
+          {
+            echo "### Release Signing Verification"
+            echo "- Expected Firebase SHA-1: \`33:13:20:C9:05:86:01:DF:F4:E2:7A:31:04:DA:9F:BC:FA:56:3F:9F\`"
+            echo "- Actual Signing SHA-1: \`${FINAL_HEX:-unknown}\`"
+          } >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -151,6 +220,22 @@ jobs:
       - name: Build Signed Release APK
         run: ./gradlew :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace
 
+      - name: Verify Signed Release APK Fingerprint
+        run: |
+          APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
+          echo "=== APK Signing Certificate ==="
+          APKSIGNER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          if [ -x "$APKSIGNER" ]; then
+            CERT_OUT="$("$APKSIGNER" verify --print-certs "$APK_SOURCE" 2>&1 || true)"
+            echo "$CERT_OUT" | head -n 10
+            echo "### Built APK Certificate" >> "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY" || true
+            echo "$CERT_OUT" | grep -E "SHA-1|SHA-256|DN:" | head -n 6 >> "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY" || true
+          else
+            keytool -printcert -jarfile "$APK_SOURCE" 2>/dev/null | grep -E "Owner:|SHA1:|SHA256:" || true
+          fi
+
       - name: Package Release APK Asset
         id: package
         run: |
@@ -159,7 +244,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.release_tag }}" ]; then
             TAG="${{ github.event.inputs.release_tag }}"
           else
-            TAG="v1.0.2"
+            TAG="v1.0.3"
           fi
 
           mkdir -p dist
