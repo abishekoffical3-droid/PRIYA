@@ -570,13 +570,13 @@ fun SettingsScreen(viewModel: PriyaViewModel) {
                         icon = Icons.Default.Sync,
                         iconBgColor = Color(0xFFFF3344),
                         title = "Cloud Sync (Firestore)",
-                        subtitle = if (currentUser != null) "Sync conversations & profile for ${currentUser?.email}" else "Sign in to sync data across devices",
+                        subtitle = if (currentUser != null) "Sync conversations & profile for ${currentUser?.email}" else "Paused • Running in Local Mode (Login disabled for now)",
                         onClick = {
                             if (currentUser != null) {
                                 viewModel.syncCloudConversations()
                                 viewModel.showToast("Syncing cloud conversations from Firestore...")
                             } else {
-                                viewModel.navigateTo(PriyaScreen.AUTH)
+                                viewModel.showToast("Login & Cloud Sync are disabled for now. Everything saves locally.")
                             }
                         }
                     )

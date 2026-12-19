@@ -144,13 +144,9 @@ fun PriyaAppContent(viewModel: PriyaViewModel) {
     val systemNotification by viewModel.systemNotification.collectAsState()
     val pendingConfirmation by viewModel.pendingConfirmation.collectAsState()
 
-    // Back handling: If on sub-screen, return to HOME if logged in, or stay on AUTH if not
+    // Back handling: If on sub-screen, return to HOME
     BackHandler(enabled = currentScreen != PriyaScreen.HOME && currentScreen != PriyaScreen.SPLASH && currentScreen != PriyaScreen.AUTH) {
-        if (currentUser != null) {
-            viewModel.navigateTo(PriyaScreen.HOME)
-        } else {
-            viewModel.navigateTo(PriyaScreen.AUTH)
-        }
+        viewModel.navigateTo(PriyaScreen.HOME)
     }
 
     Box(

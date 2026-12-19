@@ -129,7 +129,7 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { viewModel.navigateTo(PriyaScreen.AUTH) }
+                        .clickable { viewModel.navigateTo(PriyaScreen.SETTINGS) }
                 ) {
                     Text(
                         text = if (currentUser != null) "Hello, $loggedInName" else "Hello, Boss",
@@ -145,8 +145,8 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                         else -> "English"
                     }
                     Text(
-                        text = if (currentUser != null) "Firebase Sync Active • Listening in $langLabel" else "Tap to sign in with Google Account",
-                        color = if (currentUser != null) Color(0xFF8E95A5) else Color(0xFFFF85A1),
+                        text = "PRIYA AI Ready • Listening in $langLabel",
+                        color = Color(0xFF8E95A5),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Normal
                     )
@@ -156,14 +156,14 @@ fun HomeScreen(viewModel: PriyaViewModel) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Profile Avatar button
+                    // Profile / Settings Avatar button
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF1F1122))
                             .border(1.5.dp, Color(0xFFFF2D75), CircleShape)
-                            .clickable { viewModel.navigateTo(PriyaScreen.AUTH) },
+                            .clickable { viewModel.navigateTo(PriyaScreen.SETTINGS) },
                         contentAlignment = Alignment.Center
                     ) {
                         if (currentUser?.photoUrl?.isNotBlank() == true) {

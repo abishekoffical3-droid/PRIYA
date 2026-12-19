@@ -917,12 +917,8 @@ class PriyaViewModel(
 
     private fun checkFirstLaunch() {
         viewModelScope.launch {
-            delay(1200) // Smooth animatic transition
-            if (currentUser.value != null) {
-                _currentScreen.value = PriyaScreen.HOME
-            } else {
-                _currentScreen.value = PriyaScreen.AUTH
-            }
+            delay(1000) // Smooth animatic transition directly to Home (login disabled for now)
+            _currentScreen.value = PriyaScreen.HOME
         }
     }
 
@@ -1048,11 +1044,7 @@ class PriyaViewModel(
     }
 
     fun navigateTo(screen: PriyaScreen) {
-        val destination = if (currentUser.value == null && screen != PriyaScreen.SPLASH && screen != PriyaScreen.AUTH) {
-            PriyaScreen.AUTH
-        } else {
-            screen
-        }
+        val destination = if (screen == PriyaScreen.AUTH) PriyaScreen.HOME else screen
         _currentScreen.value = destination
         if (destination == PriyaScreen.DEVICE_DASHBOARD) {
             _deviceHealth.value = diagnosticsManager.getDeviceHealth()
@@ -2294,8 +2286,8 @@ class PriyaViewModel(
             repository.clearAllMessages()
             voiceSessionHistory.clear()
             _currentConversationId.value = null
-            _currentScreen.value = PriyaScreen.AUTH
-            showNotification("Signed out of PRIYA account")
+            _currentScreen.value = PriyaScreen.HOME
+            showNotification("Session reset (Local mode active)")
         }
     }
 
