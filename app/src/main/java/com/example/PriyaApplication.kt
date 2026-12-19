@@ -74,6 +74,12 @@ class PriyaApplication : Application() {
         instance = this
 
         try {
+            if (com.google.firebase.FirebaseApp.getApps(this).isEmpty()) {
+                com.google.firebase.FirebaseApp.initializeApp(this)
+            }
+        } catch (_: Exception) {}
+
+        try {
             com.example.config.DeveloperIdentityConfig.ensurePersisted(this)
         } catch (_: Exception) {}
         database = PriyaDatabase.getDatabase(this)

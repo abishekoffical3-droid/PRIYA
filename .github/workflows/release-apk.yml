@@ -1,4 +1,4 @@
-name: PRIYA v1.0.3 Android Release
+name: PRIYA v1.0.4 Android Release
 
 on:
   push:
@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v1.0.3)'
+        description: 'Release tag (e.g. v1.0.4)'
         required: false
-        default: 'v1.0.3'
+        default: 'v1.0.4'
 
 permissions:
   contents: write
@@ -48,6 +48,30 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure Firebase google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -s app/google-services.json ] && grep -q "mobilesdk_app_id" app/google-services.json; then
+            echo "Found valid app/google-services.json in repository."
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Restoring app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON..."
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q "mobilesdk_app_id"; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            fi
+            if [ ! -s app/google-services.json ] || ! grep -q "mobilesdk_app_id" app/google-services.json; then
+              echo "::error::GOOGLE_SERVICES_JSON secret does not contain valid Firebase google-services.json content."
+              exit 1
+            fi
+            echo "Restored valid app/google-services.json from secret."
+          else
+            echo "::error::Missing app/google-services.json! Without this file, FirebaseApp cannot initialize and Google Sign-In will always fail."
+            echo "::error::Fix: Upload app/google-services.json to your GitHub repo OR add its contents to GitHub Secrets as GOOGLE_SERVICES_JSON."
+            exit 1
+          fi
 
       - name: Ensure debug keystore exists
         run: |
@@ -236,6 +260,16 @@ jobs:
             keytool -printcert -jarfile "$APK_SOURCE" 2>/dev/null | grep -E "Owner:|SHA1:|SHA256:" || true
           fi
 
+      - name: Verify Firebase Resources Generated
+        run: |
+          GS_XML="$(find app/build/generated/res -path "*ReleaseGoogleServices*/values/values.xml" 2>/dev/null | head -n 1)"
+          if [ -z "$GS_XML" ] || ! grep -q "google_app_id" "$GS_XML"; then
+            echo "::error::Release build is missing generated Firebase resources (google_app_id). Ensure app/google-services.json matches package com.abhishekbhusal.priya."
+            exit 1
+          fi
+          echo "Verified Firebase resources generated: $GS_XML"
+          grep -E "project_id|google_app_id|default_web_client_id" "$GS_XML" || true
+
       - name: Package Release APK Asset
         id: package
         run: |
@@ -244,7 +278,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.release_tag }}" ]; then
             TAG="${{ github.event.inputs.release_tag }}"
           else
-            TAG="v1.0.3"
+            TAG="v1.0.4"
           fi
 
           mkdir -p dist

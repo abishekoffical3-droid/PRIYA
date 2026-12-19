@@ -6,6 +6,7 @@ import android.os.Build
 import android.util.Base64
 import android.util.Log
 import com.example.data.repository.PriyaFirestoreSync
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -65,9 +66,31 @@ class AuthenticationManager(
     private val authScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val firestoreSync = PriyaFirestoreSync(context)
 
-    private val firebaseAuth: FirebaseAuth by lazy {
-        FirebaseAuth.getInstance()
+    private fun ensureFirebaseAuth(): FirebaseAuth? {
+        return try {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                FirebaseApp.initializeApp(context)
+            }
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                Log.e(tag, "FirebaseApp could not be initialized. Ensure app/google-services.json is included in the build.")
+                null
+            } else {
+                FirebaseAuth.getInstance()
+            }
+        } catch (e: Exception) {
+            Log.e(tag, "Firebase initialization error: ${e.message}")
+            null
+        }
     }
+
+    private fun missingFirebaseError(): Exception {
+        return Exception(
+            "Firebase config (google-services.json) is missing inside this APK build. Rebuild with app/google-services.json or GitHub Secret GOOGLE_SERVICES_JSON."
+        )
+    }
+
+    private val firebaseAuth: FirebaseAuth
+        get() = ensureFirebaseAuth() ?: throw missingFirebaseError()
 
     private val _currentUser = MutableStateFlow<PriyaUser?>(null)
     val currentUser: StateFlow<PriyaUser?> = _currentUser
@@ -239,9 +262,10 @@ class AuthenticationManager(
      */
     suspend fun signInWithGoogleIdToken(idToken: String): Result<PriyaUser> = withContext(Dispatchers.IO) {
         try {
+            val auth = ensureFirebaseAuth() ?: return@withContext Result.failure(missingFirebaseError())
             val credential = GoogleAuthProvider.getCredential(idToken, null)
             val fbUser = suspendCancellableCoroutine<FirebaseUser> { cont ->
-                firebaseAuth.signInWithCredential(credential)
+                auth.signInWithCredential(credential)
                     .addOnSuccessListener { authResult ->
                         val user = authResult.user
                         if (user != null) {
@@ -267,7 +291,8 @@ class AuthenticationManager(
      */
     suspend fun signInWithGoogleOAuthWeb(activity: android.app.Activity): Result<PriyaUser> = withContext(Dispatchers.Main) {
         try {
-            val existingPending = firebaseAuth.pendingAuthResult
+            val auth = ensureFirebaseAuth() ?: return@withContext Result.failure(missingFirebaseError())
+            val existingPending = auth.pendingAuthResult
             val authTask = if (existingPending != null && (!existingPending.isComplete || existingPending.isSuccessful)) {
                 existingPending
             } else {
@@ -275,13 +300,13 @@ class AuthenticationManager(
                     .setScopes(listOf("email", "profile"))
                     .addCustomParameter("prompt", "select_account")
                     .build()
-                firebaseAuth.startActivityForSignInWithProvider(activity, provider)
+                auth.startActivityForSignInWithProvider(activity, provider)
             }
 
             val fbUser = suspendCancellableCoroutine<FirebaseUser> { cont ->
                 authTask
                     .addOnSuccessListener { authResult ->
-                        val user = authResult.user ?: firebaseAuth.currentUser
+                        val user = authResult.user ?: auth.currentUser
                         if (user != null) {
                             cont.resume(user)
                         } else {
@@ -306,13 +331,14 @@ class AuthenticationManager(
      */
     suspend fun checkPendingOAuthSignIn(): Result<PriyaUser?> = withContext(Dispatchers.Main) {
         try {
-            val pendingTask = firebaseAuth.pendingAuthResult ?: return@withContext Result.success(null)
+            val auth = ensureFirebaseAuth() ?: return@withContext Result.success(null)
+            val pendingTask = auth.pendingAuthResult ?: return@withContext Result.success(null)
             if (pendingTask.isComplete && !pendingTask.isSuccessful) {
                 return@withContext Result.success(null)
             }
             val fbUser = suspendCancellableCoroutine<FirebaseUser?> { cont ->
                 pendingTask
-                    .addOnSuccessListener { res -> cont.resume(res.user ?: firebaseAuth.currentUser) }
+                    .addOnSuccessListener { res -> cont.resume(res.user ?: auth.currentUser) }
                     .addOnFailureListener { ex -> cont.resumeWithException(ex) }
             }
             Result.success(fbUser?.let { finalizeFirebaseUser(it) })
